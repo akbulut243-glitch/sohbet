@@ -38,6 +38,37 @@ namespace SohbetApp
         }
     }
 
+    public class GroupRecord
+    {
+        public string id { get; set; }
+        public string name { get; set; }
+        public string description { get; set; }
+        public string avatarColor { get; set; }
+        public string createdBy { get; set; }
+        public List<string> memberIds { get; set; }
+        public long createdAt { get; set; }
+
+        public GroupRecord()
+        {
+            memberIds = new List<string>();
+        }
+    }
+
+    public class GroupCallRoom
+    {
+        public string groupId { get; set; }
+        public string callId { get; set; }
+        public string callType { get; set; }
+        public string startedBy { get; set; }
+        public long startedAt { get; set; }
+        public HashSet<string> participantIds { get; set; }
+
+        public GroupCallRoom()
+        {
+            participantIds = new HashSet<string>();
+        }
+    }
+
     public class MessageRecord
     {
         public string id { get; set; }
@@ -68,12 +99,14 @@ namespace SohbetApp
     public class DatabaseModel
     {
         public List<UserRecord> users { get; set; }
+        public List<GroupRecord> groups { get; set; }
         public List<MessageRecord> messages { get; set; }
         public List<SessionRecord> sessions { get; set; }
 
         public DatabaseModel()
         {
             users = new List<UserRecord>();
+            groups = new List<GroupRecord>();
             messages = new List<MessageRecord>();
             sessions = new List<SessionRecord>();
         }
@@ -110,10 +143,7 @@ namespace SohbetApp
                     ).ConfigureAwait(false);
                 }
             }
-            catch
-            {
-                // Connection likely dropped
-            }
+            catch { }
             finally
             {
                 _sendLock.Release();
@@ -125,6 +155,7 @@ namespace SohbetApp
     {
         private static readonly object DbLock = new object();
         private static DatabaseModel Db = new DatabaseModel();
+        private static readonly Dictionary<string, GroupCallRoom> GroupCalls = new Dictionary<string, GroupCallRoom>();
         private static string DbFilePath;
         private static string PublicDir;
         private static string ConfiguredAdminUsername = (Environment.GetEnvironmentVariable("ADMIN_USERNAME") ?? "").Trim().ToLowerInvariant();
@@ -133,7 +164,7 @@ namespace SohbetApp
         private static readonly Regex ImageDataRegex = new Regex("^data:image/(png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=]+$", RegexOptions.Compiled);
         private static readonly string[] DefaultColors = new[]
         {
-            "#6366f1", "#ec4899", "#10b981", "#f59e0b",
+            "#00a884", "#6366f1", "#ec4899", "#f59e0b",
             "#3b82f6", "#8b5cf6", "#14b8a6", "#ef4444"
         };
 
@@ -152,25 +183,16 @@ namespace SohbetApp
         private static string GenerateRandomToken(int byteCount)
         {
             var bytes = new byte[byteCount];
-            using (var rng = new RNGCryptoServiceProvider())
-            {
-                rng.GetBytes(bytes);
-            }
+            using (var rng = new RNGCryptoServiceProvider()) { rng.GetBytes(bytes); }
             var sb = new StringBuilder(byteCount * 2);
-            for (int i = 0; i < bytes.Length; i++)
-            {
-                sb.Append(bytes[i].ToString("x2"));
-            }
+            for (int i = 0; i < bytes.Length; i++) sb.Append(bytes[i].ToString("x2"));
             return sb.ToString();
         }
 
         private static void HashPassword(string password, out string hashBase64, out string saltBase64)
         {
             var salt = new byte[16];
-            using (var rng = new RNGCryptoServiceProvider())
-            {
-                rng.GetBytes(salt);
-            }
+            using (var rng = new RNGCryptoServiceProvider()) { rng.GetBytes(salt); }
             using (var pbkdf2 = new Rfc2898DeriveBytes(password, salt, 50000))
             {
                 var hash = pbkdf2.GetBytes(32);
@@ -190,17 +212,11 @@ namespace SohbetApp
                     var actual = pbkdf2.GetBytes(32);
                     if (actual.Length != expected.Length) return false;
                     int diff = 0;
-                    for (int i = 0; i < actual.Length; i++)
-                    {
-                        diff |= actual[i] ^ expected[i];
-                    }
+                    for (int i = 0; i < actual.Length; i++) diff |= actual[i] ^ expected[i];
                     return diff == 0;
                 }
             }
-            catch
-            {
-                return false;
-            }
+            catch { return false; }
         }
 
         private static void LoadDatabase()
@@ -217,10 +233,10 @@ namespace SohbetApp
                         {
                             Db = loaded;
                             if (Db.users == null) Db.users = new List<UserRecord>();
+                            if (Db.groups == null) Db.groups = new List<GroupRecord>();
                             if (Db.messages == null) Db.messages = new List<MessageRecord>();
                             if (Db.sessions == null) Db.sessions = new List<SessionRecord>();
 
-                            // Migrate older records cleanly & enforce single owner
                             bool dirty = false;
                             bool hasAdmin = Db.users.Any(u => u.role == "admin");
                             for (int i = 0; i < Db.users.Count; i++)
@@ -228,8 +244,8 @@ namespace SohbetApp
                                 var u = Db.users[i];
                                 if (!string.IsNullOrEmpty(ConfiguredAdminUsername))
                                 {
-                                    var expectedRole = u.username == ConfiguredAdminUsername ? "admin" : "user";
-                                    if (u.role != expectedRole) { u.role = expectedRole; dirty = true; }
+                                    var exp = u.username == ConfiguredAdminUsername ? "admin" : "user";
+                                    if (u.role != exp) { u.role = exp; dirty = true; }
                                 }
                                 else if (string.IsNullOrEmpty(u.role))
                                 {
@@ -239,6 +255,10 @@ namespace SohbetApp
                                 }
                                 if (u.blockedUserIds == null) { u.blockedUserIds = new List<string>(); dirty = true; }
                                 if (u.contactIds == null) { u.contactIds = new List<string>(); dirty = true; }
+                            }
+                            foreach (var g in Db.groups)
+                            {
+                                if (g.memberIds == null) { g.memberIds = new List<string>(); dirty = true; }
                             }
                             foreach (var s in Db.sessions)
                             {
@@ -266,14 +286,8 @@ namespace SohbetApp
                 var tmpPath = DbFilePath + ".tmp";
                 var json = CreateSerializer().Serialize(Db);
                 File.WriteAllText(tmpPath, json, Encoding.UTF8);
-                if (File.Exists(DbFilePath))
-                {
-                    File.Replace(tmpPath, DbFilePath, null);
-                }
-                else
-                {
-                    File.Move(tmpPath, DbFilePath);
-                }
+                if (File.Exists(DbFilePath)) File.Replace(tmpPath, DbFilePath, null);
+                else File.Move(tmpPath, DbFilePath);
             }
             catch (Exception ex)
             {
@@ -302,7 +316,7 @@ namespace SohbetApp
                 { "id", u.id },
                 { "username", u.username },
                 { "displayName", u.displayName },
-                { "avatarColor", string.IsNullOrEmpty(u.avatarColor) ? "#6366f1" : u.avatarColor },
+                { "avatarColor", string.IsNullOrEmpty(u.avatarColor) ? "#00a884" : u.avatarColor },
                 { "bio", u.bio ?? "" },
                 { "role", string.IsNullOrEmpty(u.role) ? "user" : u.role },
                 { "banned", u.banned },
@@ -318,6 +332,34 @@ namespace SohbetApp
             return dict;
         }
 
+        private static Dictionary<string, object> ToPublicGroupLocked(GroupRecord g)
+        {
+            GroupCallRoom room;
+            Dictionary<string, object> activeCall = null;
+            if (GroupCalls.TryGetValue(g.id, out room) && room.participantIds.Count > 0)
+            {
+                activeCall = new Dictionary<string, object>
+                {
+                    { "callId", room.callId },
+                    { "callType", room.callType },
+                    { "startedBy", room.startedBy },
+                    { "participantIds", room.participantIds.ToList() }
+                };
+            }
+            return new Dictionary<string, object>
+            {
+                { "id", g.id },
+                { "conversationId", "grp:" + g.id },
+                { "name", g.name },
+                { "description", g.description ?? "" },
+                { "avatarColor", string.IsNullOrEmpty(g.avatarColor) ? "#00a884" : g.avatarColor },
+                { "createdBy", g.createdBy },
+                { "memberIds", new List<string>(g.memberIds) },
+                { "createdAt", g.createdAt },
+                { "activeCall", activeCall }
+            };
+        }
+
         private static HashSet<string> GetVisibleUserIdsLocked(UserRecord viewer)
         {
             var ids = new HashSet<string>();
@@ -325,6 +367,13 @@ namespace SohbetApp
             if (viewer.contactIds != null)
             {
                 foreach (var cid in viewer.contactIds) ids.Add(cid);
+            }
+            foreach (var g in Db.groups)
+            {
+                if (g.memberIds != null && g.memberIds.Contains(viewer.id))
+                {
+                    foreach (var mid in g.memberIds) ids.Add(mid);
+                }
             }
             foreach (var m in Db.messages)
             {
@@ -345,6 +394,13 @@ namespace SohbetApp
             {
                 if (u.role == "admin") audience.Add(u.id);
                 if (u.contactIds != null && u.contactIds.Contains(subjectUserId)) audience.Add(u.id);
+            }
+            foreach (var g in Db.groups)
+            {
+                if (g.memberIds != null && g.memberIds.Contains(subjectUserId))
+                {
+                    foreach (var mid in g.memberIds) audience.Add(mid);
+                }
             }
             foreach (var m in Db.messages)
             {
@@ -388,21 +444,30 @@ namespace SohbetApp
                 : "dm:" + userB + ":" + userA;
         }
 
-        private static bool CanAccessConversation(string userId, string conversationId, out string otherUserId)
+        private static bool CanAccessConversationLocked(string userId, string conversationId, out string otherUserId, out GroupRecord group)
         {
             otherUserId = null;
-            if (string.IsNullOrEmpty(conversationId) || !conversationId.StartsWith("dm:")) return false;
-            var parts = conversationId.Split(':');
-            if (parts.Length != 3) return false;
-            if (parts[1] == userId)
+            group = null;
+            if (string.IsNullOrEmpty(conversationId)) return false;
+
+            if (conversationId.StartsWith("dm:"))
             {
-                otherUserId = parts[2];
-                return true;
+                var parts = conversationId.Split(':');
+                if (parts.Length != 3) return false;
+                if (parts[1] == userId) { otherUserId = parts[2]; return true; }
+                if (parts[2] == userId) { otherUserId = parts[1]; return true; }
+                return false;
             }
-            if (parts[2] == userId)
+
+            if (conversationId.StartsWith("grp:"))
             {
-                otherUserId = parts[1];
-                return true;
+                var gid = conversationId.Substring(4);
+                var g = Db.groups.FirstOrDefault(x => x.id == gid);
+                if (g != null && g.memberIds != null && g.memberIds.Contains(userId))
+                {
+                    group = g;
+                    return true;
+                }
             }
             return false;
         }
@@ -461,31 +526,38 @@ namespace SohbetApp
         private static string GetString(Dictionary<string, object> dict, string key)
         {
             object val;
-            if (dict != null && dict.TryGetValue(key, out val) && val != null)
-            {
-                return val.ToString();
-            }
+            if (dict != null && dict.TryGetValue(key, out val) && val != null) return val.ToString();
             return "";
         }
 
         private static bool GetBool(Dictionary<string, object> dict, string key)
         {
             object val;
-            if (dict != null && dict.TryGetValue(key, out val) && val is bool)
-            {
-                return (bool)val;
-            }
+            if (dict != null && dict.TryGetValue(key, out val) && val is bool) return (bool)val;
             return false;
         }
 
-        private static async Task BroadcastToAllAsync(object payload)
+        private static List<string> GetStringList(Dictionary<string, object> dict, string key)
         {
-            var json = CreateSerializer().Serialize(payload);
-            var tasks = Connections.Values
-                .Where(c => c.Socket.State == WebSocketState.Open)
-                .Select(c => c.SendJsonAsync(json))
-                .ToArray();
-            await Task.WhenAll(tasks).ConfigureAwait(false);
+            var res = new List<string>();
+            object val;
+            if (dict != null && dict.TryGetValue(key, out val) && val != null)
+            {
+                var arr = val as object[];
+                if (arr != null)
+                {
+                    foreach (var item in arr) if (item != null) res.Add(item.ToString());
+                }
+                else
+                {
+                    var list = val as System.Collections.IEnumerable;
+                    if (list != null && !(val is string))
+                    {
+                        foreach (var item in list) if (item != null) res.Add(item.ToString());
+                    }
+                }
+            }
+            return res;
         }
 
         private static async Task BroadcastToUsersAsync(IEnumerable<string> userIds, object payload)
@@ -526,6 +598,7 @@ namespace SohbetApp
                 case ".css": return "text/css; charset=utf-8";
                 case ".js": return "application/javascript; charset=utf-8";
                 case ".json": return "application/json; charset=utf-8";
+                case ".webmanifest": return "application/manifest+json; charset=utf-8";
                 case ".svg": return "image/svg+xml";
                 case ".png": return "image/png";
                 case ".jpg":
@@ -699,10 +772,7 @@ namespace SohbetApp
                     var password = GetString(body, "password");
 
                     UserRecord user;
-                    lock (DbLock)
-                    {
-                        user = Db.users.FirstOrDefault(u => u.username == rawUsername);
-                    }
+                    lock (DbLock) { user = Db.users.FirstOrDefault(u => u.username == rawUsername); }
 
                     if (user == null || !VerifyPassword(password, user.passwordHash, user.passwordSalt))
                     {
@@ -745,26 +815,19 @@ namespace SohbetApp
                     return;
                 }
 
-                // Logout
                 if (path == "/api/auth/logout" && method == "POST")
                 {
-                    lock (DbLock)
-                    {
-                        Db.sessions.RemoveAll(s => s.token == authToken);
-                        SaveDatabaseLocked();
-                    }
+                    lock (DbLock) { Db.sessions.RemoveAll(s => s.token == authToken); SaveDatabaseLocked(); }
                     await SendJsonResponse(res, 200, new { ok = true }).ConfigureAwait(false);
                     return;
                 }
 
-                // Get current user
                 if (path == "/api/me" && method == "GET")
                 {
                     await SendJsonResponse(res, 200, new { user = ToPublicUser(currentUser, true) }).ConfigureAwait(false);
                     return;
                 }
 
-                // Update profile (owner/admin only)
                 if (path == "/api/me" && method == "PUT")
                 {
                     if (currentUser.role != "admin")
@@ -788,10 +851,7 @@ namespace SohbetApp
                     {
                         currentUser.displayName = displayName;
                         currentUser.bio = bio;
-                        if (Regex.IsMatch(avatarColor, "^#[0-9a-fA-F]{6}$"))
-                        {
-                            currentUser.avatarColor = avatarColor;
-                        }
+                        if (Regex.IsMatch(avatarColor, "^#[0-9a-fA-F]{6}$")) currentUser.avatarColor = avatarColor;
                         SaveDatabaseLocked();
                     }
 
@@ -802,7 +862,7 @@ namespace SohbetApp
                     return;
                 }
 
-                // ================= CONTACTS (WHATSAPP-STYLE PRIVATE CONTACT LIST) =================
+                // ================= CONTACTS =================
                 if (path == "/api/contacts" && method == "POST")
                 {
                     var body = await ReadJsonBody(req).ConfigureAwait(false);
@@ -818,14 +878,8 @@ namespace SohbetApp
                     lock (DbLock)
                     {
                         target = Db.users.FirstOrDefault(u => u.username == targetUsername && !u.banned);
-                        if (target == null)
-                        {
-                            errMsg = "Bu kullanıcı adına sahip bir hesap bulunamadı.";
-                        }
-                        else if (target.id == currentUser.id)
-                        {
-                            errMsg = "Kendinizi kişi olarak ekleyemezsiniz.";
-                        }
+                        if (target == null) errMsg = "Bu kullanıcı adına sahip bir hesap bulunamadı.";
+                        else if (target.id == currentUser.id) errMsg = "Kendinizi kişi olarak ekleyemezsiniz.";
                         else
                         {
                             if (currentUser.contactIds == null) currentUser.contactIds = new List<string>();
@@ -843,11 +897,7 @@ namespace SohbetApp
                         return;
                     }
 
-                    await SendJsonResponse(res, 200, new
-                    {
-                        user = ToPublicUser(target, false),
-                        contactIds = currentUser.contactIds
-                    }).ConfigureAwait(false);
+                    await SendJsonResponse(res, 200, new { user = ToPublicUser(target, false), contactIds = currentUser.contactIds }).ConfigureAwait(false);
                     return;
                 }
 
@@ -863,6 +913,223 @@ namespace SohbetApp
                         }
                     }
                     await SendJsonResponse(res, 200, new { ok = true, contactIds = currentUser.contactIds ?? new List<string>() }).ConfigureAwait(false);
+                    return;
+                }
+
+                // ================= GROUPS =================
+                if (path == "/api/groups" && method == "GET")
+                {
+                    List<Dictionary<string, object>> myGroups;
+                    lock (DbLock)
+                    {
+                        myGroups = Db.groups
+                            .Where(g => g.memberIds != null && g.memberIds.Contains(currentUser.id))
+                            .OrderByDescending(g => g.createdAt)
+                            .Select(g => ToPublicGroupLocked(g))
+                            .ToList();
+                    }
+                    await SendJsonResponse(res, 200, new { groups = myGroups }).ConfigureAwait(false);
+                    return;
+                }
+
+                if (path == "/api/groups" && method == "POST")
+                {
+                    var body = await ReadJsonBody(req).ConfigureAwait(false);
+                    var name = GetString(body, "name").Trim();
+                    var description = GetString(body, "description").Trim();
+                    var avatarColor = GetString(body, "avatarColor").Trim();
+                    var requestedIds = GetStringList(body, "memberIds");
+
+                    if (string.IsNullOrWhiteSpace(name) || name.Length > 50)
+                    {
+                        await SendJsonResponse(res, 400, new { error = "Grup adı 1-50 karakter olmalıdır." }).ConfigureAwait(false);
+                        return;
+                    }
+                    if (description.Length > 150) description = description.Substring(0, 150);
+                    if (!Regex.IsMatch(avatarColor, "^#[0-9a-fA-F]{6}$"))
+                    {
+                        avatarColor = DefaultColors[Math.Abs(name.GetHashCode()) % DefaultColors.Length];
+                    }
+
+                    GroupRecord grp;
+                    Dictionary<string, object> pubGroup;
+                    List<Dictionary<string, object>> memberProfiles;
+                    lock (DbLock)
+                    {
+                        var members = new HashSet<string>();
+                        members.Add(currentUser.id);
+                        foreach (var mid in requestedIds)
+                        {
+                            if (Db.users.Any(u => u.id == mid && !u.banned)) members.Add(mid);
+                        }
+                        grp = new GroupRecord
+                        {
+                            id = "g_" + Guid.NewGuid().ToString("N").Substring(0, 10),
+                            name = name,
+                            description = description,
+                            avatarColor = avatarColor,
+                            createdBy = currentUser.id,
+                            memberIds = members.ToList(),
+                            createdAt = NowMs()
+                        };
+                        Db.groups.Add(grp);
+                        SaveDatabaseLocked();
+                        pubGroup = ToPublicGroupLocked(grp);
+                        memberProfiles = Db.users.Where(u => members.Contains(u.id)).Select(u => ToPublicUser(u, false)).ToList();
+                    }
+
+                    await BroadcastToUsersAsync(grp.memberIds, new
+                    {
+                        type = "group_created",
+                        group = pubGroup,
+                        members = memberProfiles
+                    }).ConfigureAwait(false);
+
+                    await SendJsonResponse(res, 201, new { group = pubGroup, members = memberProfiles }).ConfigureAwait(false);
+                    return;
+                }
+
+                // POST /api/groups/{id}/members
+                if (path.StartsWith("/api/groups/") && path.EndsWith("/members") && method == "POST")
+                {
+                    var gid = path.Substring("/api/groups/".Length, path.Length - "/api/groups/".Length - "/members".Length);
+                    var body = await ReadJsonBody(req).ConfigureAwait(false);
+                    var uname = GetString(body, "username").Trim().ToLowerInvariant().TrimStart('@');
+                    var uid = GetString(body, "userId").Trim();
+
+                    Dictionary<string, object> pubGroup = null;
+                    List<string> audience = null;
+                    List<Dictionary<string, object>> memberProfiles = null;
+                    string errMsg = null;
+
+                    lock (DbLock)
+                    {
+                        var grp = Db.groups.FirstOrDefault(g => g.id == gid);
+                        if (grp == null || !grp.memberIds.Contains(currentUser.id))
+                        {
+                            errMsg = "Grup bulunamadı veya yetkiniz yok.";
+                        }
+                        else
+                        {
+                            UserRecord target = !string.IsNullOrEmpty(uid)
+                                ? Db.users.FirstOrDefault(u => u.id == uid && !u.banned)
+                                : Db.users.FirstOrDefault(u => u.username == uname && !u.banned);
+                            if (target == null)
+                            {
+                                errMsg = "Eklenecek kullanıcı bulunamadı.";
+                            }
+                            else
+                            {
+                                if (!grp.memberIds.Contains(target.id))
+                                {
+                                    grp.memberIds.Add(target.id);
+                                    SaveDatabaseLocked();
+                                }
+                                pubGroup = ToPublicGroupLocked(grp);
+                                audience = new List<string>(grp.memberIds);
+                                memberProfiles = Db.users.Where(u => grp.memberIds.Contains(u.id)).Select(u => ToPublicUser(u, false)).ToList();
+                            }
+                        }
+                    }
+
+                    if (errMsg != null)
+                    {
+                        await SendJsonResponse(res, 400, new { error = errMsg }).ConfigureAwait(false);
+                        return;
+                    }
+
+                    await BroadcastToUsersAsync(audience, new { type = "group_updated", group = pubGroup, members = memberProfiles }).ConfigureAwait(false);
+                    await SendJsonResponse(res, 200, new { group = pubGroup, members = memberProfiles }).ConfigureAwait(false);
+                    return;
+                }
+
+                // DELETE /api/groups/{id}/members/{uid}
+                if (path.StartsWith("/api/groups/") && path.Contains("/members/") && method == "DELETE")
+                {
+                    var rest = path.Substring("/api/groups/".Length);
+                    var idx = rest.IndexOf("/members/", StringComparison.Ordinal);
+                    var gid = rest.Substring(0, idx);
+                    var targetUid = rest.Substring(idx + "/members/".Length);
+
+                    Dictionary<string, object> pubGroup = null;
+                    List<string> remaining = null;
+                    bool deletedGroup = false;
+                    string errMsg = null;
+
+                    lock (DbLock)
+                    {
+                        var grp = Db.groups.FirstOrDefault(g => g.id == gid);
+                        if (grp == null || !grp.memberIds.Contains(currentUser.id))
+                        {
+                            errMsg = "Grup bulunamadı.";
+                        }
+                        else if (targetUid != currentUser.id && grp.createdBy != currentUser.id && currentUser.role != "admin")
+                        {
+                            errMsg = "Yalnızca grup kurucusu üye çıkarabilir.";
+                        }
+                        else
+                        {
+                            grp.memberIds.RemoveAll(id => id == targetUid);
+                            if (grp.memberIds.Count == 0)
+                            {
+                                Db.groups.Remove(grp);
+                                Db.messages.RemoveAll(m => m.conversationId == "grp:" + gid);
+                                GroupCalls.Remove(gid);
+                                deletedGroup = true;
+                                remaining = new List<string>();
+                            }
+                            else
+                            {
+                                if (grp.createdBy == targetUid) grp.createdBy = grp.memberIds[0];
+                                pubGroup = ToPublicGroupLocked(grp);
+                                remaining = new List<string>(grp.memberIds);
+                            }
+                            SaveDatabaseLocked();
+                        }
+                    }
+
+                    if (errMsg != null)
+                    {
+                        await SendJsonResponse(res, 403, new { error = errMsg }).ConfigureAwait(false);
+                        return;
+                    }
+
+                    await BroadcastToUsersAsync(new[] { targetUid }, new { type = "group_removed", groupId = gid }).ConfigureAwait(false);
+                    if (!deletedGroup && remaining != null && remaining.Count > 0)
+                    {
+                        await BroadcastToUsersAsync(remaining, new { type = "group_updated", group = pubGroup }).ConfigureAwait(false);
+                    }
+                    await SendJsonResponse(res, 200, new { ok = true, group = pubGroup }).ConfigureAwait(false);
+                    return;
+                }
+
+                // DELETE /api/groups/{id}
+                if (path.StartsWith("/api/groups/") && method == "DELETE")
+                {
+                    var gid = path.Substring("/api/groups/".Length);
+                    List<string> oldMembers = null;
+                    string errMsg = null;
+                    lock (DbLock)
+                    {
+                        var grp = Db.groups.FirstOrDefault(g => g.id == gid);
+                        if (grp == null) errMsg = "Grup bulunamadı.";
+                        else if (grp.createdBy != currentUser.id && currentUser.role != "admin") errMsg = "Grubu yalnızca kurucusu silebilir.";
+                        else
+                        {
+                            oldMembers = new List<string>(grp.memberIds);
+                            Db.groups.Remove(grp);
+                            Db.messages.RemoveAll(m => m.conversationId == "grp:" + gid);
+                            GroupCalls.Remove(gid);
+                            SaveDatabaseLocked();
+                        }
+                    }
+                    if (errMsg != null)
+                    {
+                        await SendJsonResponse(res, 403, new { error = errMsg }).ConfigureAwait(false);
+                        return;
+                    }
+                    await BroadcastToUsersAsync(oldMembers, new { type = "group_removed", groupId = gid }).ConfigureAwait(false);
+                    await SendJsonResponse(res, 200, new { ok = true }).ConfigureAwait(false);
                     return;
                 }
 
@@ -885,27 +1152,17 @@ namespace SohbetApp
                         var recvCount = Db.messages.Count(m => m.recipientId == currentUser.id && !m.deleted);
                         var dmConvs = Db.messages
                             .Where(m => m.conversationId.StartsWith("dm:") && (m.senderId == currentUser.id || m.recipientId == currentUser.id))
-                            .Select(m => m.conversationId)
-                            .Distinct()
-                            .Count();
-
+                            .Select(m => m.conversationId).Distinct().Count();
                         var sessions = Db.sessions
                             .Where(s => s.userId == currentUser.id)
                             .OrderByDescending(s => s.createdAt)
                             .Select(s => new Dictionary<string, object>
                             {
-                                { "id", s.id },
-                                { "userAgent", s.userAgent ?? "Tarayıcı" },
-                                { "createdAt", s.createdAt },
-                                { "isCurrent", s.token == authToken }
-                            })
-                            .ToList();
-
+                                { "id", s.id }, { "userAgent", s.userAgent ?? "Tarayıcı" },
+                                { "createdAt", s.createdAt }, { "isCurrent", s.token == authToken }
+                            }).ToList();
                         var blockedIds = currentUser.blockedUserIds ?? new List<string>();
-                        var blockedUsers = Db.users
-                            .Where(u => blockedIds.Contains(u.id))
-                            .Select(u => ToPublicUser(u, false))
-                            .ToList();
+                        var blockedUsers = Db.users.Where(u => blockedIds.Contains(u.id)).Select(u => ToPublicUser(u, false)).ToList();
 
                         payload = new Dictionary<string, object>
                         {
@@ -932,7 +1189,6 @@ namespace SohbetApp
                     var body = await ReadJsonBody(req).ConfigureAwait(false);
                     var currentPwd = GetString(body, "currentPassword");
                     var newPwd = GetString(body, "newPassword");
-
                     if (!VerifyPassword(currentPwd, currentUser.passwordHash, currentUser.passwordSalt))
                     {
                         await SendJsonResponse(res, 400, new { error = "Mevcut şifreniz hatalı." }).ConfigureAwait(false);
@@ -943,15 +1199,9 @@ namespace SohbetApp
                         await SendJsonResponse(res, 400, new { error = "Yeni şifre en az 4 karakter olmalıdır." }).ConfigureAwait(false);
                         return;
                     }
-
                     string hash, salt;
                     HashPassword(newPwd, out hash, out salt);
-                    lock (DbLock)
-                    {
-                        currentUser.passwordHash = hash;
-                        currentUser.passwordSalt = salt;
-                        SaveDatabaseLocked();
-                    }
+                    lock (DbLock) { currentUser.passwordHash = hash; currentUser.passwordSalt = salt; SaveDatabaseLocked(); }
                     await SendJsonResponse(res, 200, new { ok = true }).ConfigureAwait(false);
                     return;
                 }
@@ -997,14 +1247,8 @@ namespace SohbetApp
                     lock (DbLock)
                     {
                         if (currentUser.blockedUserIds == null) currentUser.blockedUserIds = new List<string>();
-                        if (method == "POST")
-                        {
-                            if (!currentUser.blockedUserIds.Contains(targetId)) currentUser.blockedUserIds.Add(targetId);
-                        }
-                        else
-                        {
-                            currentUser.blockedUserIds.RemoveAll(id => id == targetId);
-                        }
+                        if (method == "POST") { if (!currentUser.blockedUserIds.Contains(targetId)) currentUser.blockedUserIds.Add(targetId); }
+                        else currentUser.blockedUserIds.RemoveAll(id => id == targetId);
                         SaveDatabaseLocked();
                     }
                     await SendJsonResponse(res, 200, new { ok = true, blockedUserIds = currentUser.blockedUserIds }).ConfigureAwait(false);
@@ -1025,23 +1269,12 @@ namespace SohbetApp
                         Dictionary<string, object> payload;
                         lock (DbLock)
                         {
-                            var msgCounts = Db.messages
-                                .Where(m => !m.deleted)
-                                .GroupBy(m => m.senderId)
-                                .ToDictionary(g => g.Key, g => g.Count());
-
+                            var msgCounts = Db.messages.Where(m => !m.deleted).GroupBy(m => m.senderId).ToDictionary(g => g.Key, g => g.Count());
                             var users = Db.users
                                 .OrderByDescending(u => u.role == "admin")
                                 .ThenBy(u => u.displayName, StringComparer.CurrentCultureIgnoreCase)
-                                .Select(u =>
-                                {
-                                    var d = ToPublicUser(u, false);
-                                    int cnt;
-                                    d["messageCount"] = msgCounts.TryGetValue(u.id, out cnt) ? cnt : 0;
-                                    return d;
-                                })
+                                .Select(u => { var d = ToPublicUser(u, false); int cnt; d["messageCount"] = msgCounts.TryGetValue(u.id, out cnt) ? cnt : 0; return d; })
                                 .ToList();
-
                             var activeMsgs = Db.messages.Where(m => !m.deleted).ToList();
                             payload = new Dictionary<string, object>
                             {
@@ -1051,8 +1284,7 @@ namespace SohbetApp
                                         { "onlineUsers", GetOnlineUserIds().Count },
                                         { "bannedUsers", Db.users.Count(u => u.banned) },
                                         { "totalMessages", activeMsgs.Count },
-                                        { "dmMessages", activeMsgs.Count(m => m.conversationId.StartsWith("dm:")) },
-                                        { "generalMessages", activeMsgs.Count(m => m.conversationId == "general") }
+                                        { "totalGroups", Db.groups.Count }
                                     }
                                 },
                                 { "users", users }
@@ -1068,33 +1300,15 @@ namespace SohbetApp
                         var rawUsername = GetString(body, "username").Trim().ToLowerInvariant();
                         var displayName = GetString(body, "displayName").Trim();
                         var password = GetString(body, "password");
-                        var role = "user"; // Tek sahip kurali: yeni kullanicilar yalnizca uye olabilir
                         var avatarColor = GetString(body, "avatarColor").Trim();
 
-                        if (!UsernameRegex.IsMatch(rawUsername))
-                        {
-                            await SendJsonResponse(res, 400, new { error = "Geçersiz kullanıcı adı (3-20 karakter, küçük harf/rakam)." }).ConfigureAwait(false);
-                            return;
-                        }
-                        if (string.IsNullOrWhiteSpace(displayName) || displayName.Length > 40)
-                        {
-                            await SendJsonResponse(res, 400, new { error = "Görünen ad 1-40 karakter olmalıdır." }).ConfigureAwait(false);
-                            return;
-                        }
-                        if (string.IsNullOrEmpty(password) || password.Length < 4)
-                        {
-                            await SendJsonResponse(res, 400, new { error = "Şifre en az 4 karakter olmalıdır." }).ConfigureAwait(false);
-                            return;
-                        }
-                        if (role != "admin") role = "user";
-                        if (!Regex.IsMatch(avatarColor, "^#[0-9a-fA-F]{6}$"))
-                        {
-                            avatarColor = DefaultColors[Math.Abs(rawUsername.GetHashCode()) % DefaultColors.Length];
-                        }
+                        if (!UsernameRegex.IsMatch(rawUsername)) { await SendJsonResponse(res, 400, new { error = "Geçersiz kullanıcı adı." }).ConfigureAwait(false); return; }
+                        if (string.IsNullOrWhiteSpace(displayName) || displayName.Length > 40) { await SendJsonResponse(res, 400, new { error = "Görünen ad 1-40 karakter olmalıdır." }).ConfigureAwait(false); return; }
+                        if (string.IsNullOrEmpty(password) || password.Length < 4) { await SendJsonResponse(res, 400, new { error = "Şifre en az 4 karakter olmalıdır." }).ConfigureAwait(false); return; }
+                        if (!Regex.IsMatch(avatarColor, "^#[0-9a-fA-F]{6}$")) avatarColor = DefaultColors[Math.Abs(rawUsername.GetHashCode()) % DefaultColors.Length];
 
                         string hash, salt;
                         HashPassword(password, out hash, out salt);
-
                         UserRecord created = null;
                         lock (DbLock)
                         {
@@ -1110,7 +1324,7 @@ namespace SohbetApp
                                     passwordSalt = salt,
                                     avatarColor = avatarColor,
                                     bio = "Yönetici tarafından eklendi.",
-                                    role = role,
+                                    role = "user",
                                     banned = false,
                                     blockedUserIds = new List<string>(),
                                     contactIds = new List<string>(),
@@ -1121,13 +1335,7 @@ namespace SohbetApp
                                 SaveDatabaseLocked();
                             }
                         }
-
-                        if (created == null)
-                        {
-                            await SendJsonResponse(res, 409, new { error = "Bu kullanıcı adı zaten mevcut." }).ConfigureAwait(false);
-                            return;
-                        }
-
+                        if (created == null) { await SendJsonResponse(res, 409, new { error = "Bu kullanıcı adı zaten mevcut." }).ConfigureAwait(false); return; }
                         var pub = ToPublicUser(created, false);
                         List<string> admIds;
                         lock (DbLock) { admIds = GetAdminUserIdsLocked(); }
@@ -1136,77 +1344,53 @@ namespace SohbetApp
                         return;
                     }
 
-                    // PUT /api/admin/users/{id}/role (disabled under single-owner policy)
                     if (path.StartsWith("/api/admin/users/") && path.EndsWith("/role") && method == "PUT")
                     {
                         await SendJsonResponse(res, 403, new { error = "Panel erişimi yalnızca tek sahip (yönetici) hesabına özeldir." }).ConfigureAwait(false);
                         return;
                     }
 
-                    // PUT /api/admin/users/{id}/ban
                     if (path.StartsWith("/api/admin/users/") && path.EndsWith("/ban") && method == "PUT")
                     {
                         var targetId = path.Substring("/api/admin/users/".Length, path.Length - "/api/admin/users/".Length - "/ban".Length);
                         var body = await ReadJsonBody(req).ConfigureAwait(false);
                         var banFlag = GetBool(body, "banned");
-
                         UserRecord target = null;
                         string errMsg = null;
                         lock (DbLock)
                         {
                             target = Db.users.FirstOrDefault(u => u.id == targetId);
-                            if (target == null)
-                            {
-                                errMsg = "Kullanıcı bulunamadı.";
-                            }
-                            else if (target.id == currentUser.id)
-                            {
-                                errMsg = "Kendi hesabınızı yasaklayamazsınız.";
-                            }
+                            if (target == null) errMsg = "Kullanıcı bulunamadı.";
+                            else if (target.id == currentUser.id) errMsg = "Kendi hesabınızı yasaklayamazsınız.";
                             else
                             {
                                 target.banned = banFlag;
-                                if (banFlag)
-                                {
-                                    Db.sessions.RemoveAll(s => s.userId == target.id);
-                                }
+                                if (banFlag) Db.sessions.RemoveAll(s => s.userId == target.id);
                                 SaveDatabaseLocked();
                             }
                         }
-                        if (errMsg != null)
-                        {
-                            await SendJsonResponse(res, 400, new { error = errMsg }).ConfigureAwait(false);
-                            return;
-                        }
-
-                        if (banFlag)
-                        {
-                            await KickUserConnectionsAsync(target.id, "account_banned", "Hesabınız yönetici tarafından askıya alındı.").ConfigureAwait(false);
-                        }
-                        var pub = ToPublicUser(target, false);
-                        await BroadcastToAllAsync(new { type = "user_updated", user = pub }).ConfigureAwait(false);
-                        await SendJsonResponse(res, 200, new { user = pub }).ConfigureAwait(false);
+                        if (errMsg != null) { await SendJsonResponse(res, 400, new { error = errMsg }).ConfigureAwait(false); return; }
+                        if (banFlag) await KickUserConnectionsAsync(target.id, "account_banned", "Hesabınız yönetici tarafından askıya alındı.").ConfigureAwait(false);
+                        List<string> aud;
+                        lock (DbLock) { aud = GetRelatedAudienceLocked(target.id); }
+                        await BroadcastToUsersAsync(aud, new { type = "user_updated", user = ToPublicUser(target, false) }).ConfigureAwait(false);
+                        await SendJsonResponse(res, 200, new { user = ToPublicUser(target, false) }).ConfigureAwait(false);
                         return;
                     }
 
-                    // DELETE /api/admin/users/{id}
                     if (path.StartsWith("/api/admin/users/") && method == "DELETE")
                     {
                         var targetId = path.Substring("/api/admin/users/".Length);
                         string errMsg = null;
+                        List<string> aud = null;
                         lock (DbLock)
                         {
                             var target = Db.users.FirstOrDefault(u => u.id == targetId);
-                            if (target == null)
-                            {
-                                errMsg = "Kullanıcı bulunamadı.";
-                            }
-                            else if (target.id == currentUser.id)
-                            {
-                                errMsg = "Kendi hesabınızı silemezsiniz.";
-                            }
+                            if (target == null) errMsg = "Kullanıcı bulunamadı.";
+                            else if (target.id == currentUser.id) errMsg = "Kendi hesabınızı silemezsiniz.";
                             else
                             {
+                                aud = GetRelatedAudienceLocked(targetId);
                                 Db.users.RemoveAll(u => u.id == targetId);
                                 Db.sessions.RemoveAll(s => s.userId == targetId);
                                 Db.messages.RemoveAll(m => m.senderId == targetId || m.recipientId == targetId);
@@ -1215,17 +1399,17 @@ namespace SohbetApp
                                     if (u.blockedUserIds != null) u.blockedUserIds.RemoveAll(id => id == targetId);
                                     if (u.contactIds != null) u.contactIds.RemoveAll(id => id == targetId);
                                 }
+                                foreach (var g in Db.groups)
+                                {
+                                    if (g.memberIds != null) g.memberIds.RemoveAll(id => id == targetId);
+                                }
+                                Db.groups.RemoveAll(g => g.memberIds == null || g.memberIds.Count == 0);
                                 SaveDatabaseLocked();
                             }
                         }
-                        if (errMsg != null)
-                        {
-                            await SendJsonResponse(res, 400, new { error = errMsg }).ConfigureAwait(false);
-                            return;
-                        }
-
+                        if (errMsg != null) { await SendJsonResponse(res, 400, new { error = errMsg }).ConfigureAwait(false); return; }
                         await KickUserConnectionsAsync(targetId, "account_deleted", "Hesabınız yönetici tarafından silindi.").ConfigureAwait(false);
-                        await BroadcastToAllAsync(new { type = "user_deleted", userId = targetId }).ConfigureAwait(false);
+                        await BroadcastToUsersAsync(aud, new { type = "user_deleted", userId = targetId }).ConfigureAwait(false);
                         await SendJsonResponse(res, 200, new { ok = true }).ConfigureAwait(false);
                         return;
                     }
@@ -1234,7 +1418,7 @@ namespace SohbetApp
                     return;
                 }
 
-                // List ONLY visible users (self + added contacts + existing DM partners)
+                // Visible users (self + contacts + group members + DM partners)
                 if (path == "/api/users" && method == "GET")
                 {
                     List<Dictionary<string, object>> list;
@@ -1253,7 +1437,6 @@ namespace SohbetApp
                     return;
                 }
 
-                // List conversation summaries
                 if (path == "/api/conversations" && method == "GET")
                 {
                     var summaries = new List<Dictionary<string, object>>();
@@ -1261,12 +1444,10 @@ namespace SohbetApp
                     {
                         var relevant = Db.messages.Where(m =>
                         {
-                            string other;
-                            return CanAccessConversation(currentUser.id, m.conversationId, out other);
+                            string other; GroupRecord grp;
+                            return CanAccessConversationLocked(currentUser.id, m.conversationId, out other, out grp);
                         });
-
-                        var grouped = relevant.GroupBy(m => m.conversationId);
-                        foreach (var g in grouped)
+                        foreach (var g in relevant.GroupBy(m => m.conversationId))
                         {
                             var lastMsg = g.OrderByDescending(m => m.createdAt).FirstOrDefault();
                             var unread = g.Count(m => !m.deleted && m.senderId != currentUser.id && (m.readBy == null || !m.readBy.Contains(currentUser.id)));
@@ -1282,54 +1463,43 @@ namespace SohbetApp
                     return;
                 }
 
-                // Get messages for a conversation
                 if (path == "/api/messages" && method == "GET")
                 {
-                    var convId = req.QueryString["conversationId"] ?? "general";
-                    string otherId;
-                    if (!CanAccessConversation(currentUser.id, convId, out otherId))
+                    var convId = req.QueryString["conversationId"] ?? "";
+                    List<MessageRecord> msgs = null;
+                    bool allowed;
+                    lock (DbLock)
+                    {
+                        string otherId; GroupRecord grp;
+                        allowed = CanAccessConversationLocked(currentUser.id, convId, out otherId, out grp);
+                        if (allowed)
+                        {
+                            msgs = Db.messages.Where(m => m.conversationId == convId).OrderBy(m => m.createdAt).Take(500).ToList();
+                        }
+                    }
+                    if (!allowed)
                     {
                         await SendJsonResponse(res, 403, new { error = "Bu sohbete erişim yetkiniz yok." }).ConfigureAwait(false);
                         return;
-                    }
-
-                    List<MessageRecord> msgs;
-                    lock (DbLock)
-                    {
-                        msgs = Db.messages
-                            .Where(m => m.conversationId == convId)
-                            .OrderBy(m => m.createdAt)
-                            .Take(500)
-                            .ToList();
                     }
                     await SendJsonResponse(res, 200, new { conversationId = convId, messages = msgs }).ConfigureAwait(false);
                     return;
                 }
 
-                // Send message via HTTP fallback
                 if (path == "/api/messages" && method == "POST")
                 {
                     var body = await ReadJsonBody(req).ConfigureAwait(false);
                     var result = await ProcessSendMessage(currentUser, body).ConfigureAwait(false);
-                    if (result.Item1 != null)
-                    {
-                        await SendJsonResponse(res, 400, new { error = result.Item1 }).ConfigureAwait(false);
-                        return;
-                    }
+                    if (result.Item1 != null) { await SendJsonResponse(res, 400, new { error = result.Item1 }).ConfigureAwait(false); return; }
                     await SendJsonResponse(res, 201, new { message = result.Item2 }).ConfigureAwait(false);
                     return;
                 }
 
-                // Delete message via HTTP
                 if (path.StartsWith("/api/messages/") && method == "DELETE")
                 {
                     var msgId = path.Substring("/api/messages/".Length);
                     var ok = await ProcessDeleteMessage(currentUser, msgId).ConfigureAwait(false);
-                    if (!ok)
-                    {
-                        await SendJsonResponse(res, 404, new { error = "Mesaj bulunamadı veya silme yetkiniz yok." }).ConfigureAwait(false);
-                        return;
-                    }
+                    if (!ok) { await SendJsonResponse(res, 404, new { error = "Mesaj bulunamadı veya silme yetkiniz yok." }).ConfigureAwait(false); return; }
                     await SendJsonResponse(res, 200, new { ok = true }).ConfigureAwait(false);
                     return;
                 }
@@ -1344,20 +1514,13 @@ namespace SohbetApp
 
             if (serverError)
             {
-                try
-                {
-                    await SendJsonResponse(res, 500, new { error = "Sunucu hatası oluştu." }).ConfigureAwait(false);
-                }
-                catch { }
+                try { await SendJsonResponse(res, 500, new { error = "Sunucu hatası oluştu." }).ConfigureAwait(false); } catch { }
             }
         }
 
         private static async Task<Tuple<string, MessageRecord>> ProcessSendMessage(UserRecord sender, Dictionary<string, object> payload)
         {
-            if (sender.banned)
-            {
-                return Tuple.Create<string, MessageRecord>("Hesabınız askıya alınmıştır.", null);
-            }
+            if (sender.banned) return Tuple.Create<string, MessageRecord>("Hesabınız askıya alınmıştır.", null);
 
             var convId = GetString(payload, "conversationId").Trim();
             var recipientId = GetString(payload, "recipientId").Trim();
@@ -1366,89 +1529,80 @@ namespace SohbetApp
             var clientTempId = GetString(payload, "clientTempId");
 
             if (string.IsNullOrEmpty(text) && string.IsNullOrEmpty(imageData))
-            {
                 return Tuple.Create<string, MessageRecord>("Boş mesaj gönderilemez.", null);
-            }
-            if (text.Length > 4000)
-            {
-                text = text.Substring(0, 4000);
-            }
-            if (!string.IsNullOrEmpty(imageData))
-            {
-                if (imageData.Length > 3 * 1024 * 1024 || !ImageDataRegex.IsMatch(imageData))
-                {
-                    return Tuple.Create<string, MessageRecord>("Geçersiz veya çok büyük görsel (en fazla ~2MB PNG/JPG/GIF/WEBP).", null);
-                }
-            }
+            if (text.Length > 4000) text = text.Substring(0, 4000);
+            if (!string.IsNullOrEmpty(imageData) && (imageData.Length > 3 * 1024 * 1024 || !ImageDataRegex.IsMatch(imageData)))
+                return Tuple.Create<string, MessageRecord>("Geçersiz veya çok büyük görsel (en fazla ~2MB).", null);
 
             if (string.IsNullOrEmpty(convId))
             {
                 if (string.IsNullOrEmpty(recipientId))
-                {
-                    return Tuple.Create<string, MessageRecord>("Lütfen mesaj göndermek için bir kişi seçin.", null);
-                }
+                    return Tuple.Create<string, MessageRecord>("Lütfen bir sohbet seçin.", null);
                 convId = MakeDmConversationId(sender.id, recipientId);
             }
 
-            string otherId;
-            if (!CanAccessConversation(sender.id, convId, out otherId))
-            {
-                return Tuple.Create<string, MessageRecord>("Bu sohbete mesaj gönderme yetkiniz yok.", null);
-            }
-
-            recipientId = otherId;
-            lock (DbLock)
-            {
-                var recipient = Db.users.FirstOrDefault(u => u.id == recipientId && !u.banned);
-                if (recipient == null)
-                {
-                    return Tuple.Create<string, MessageRecord>("Alıcı kullanıcı bulunamadı.", null);
-                }
-                if (sender.blockedUserIds != null && sender.blockedUserIds.Contains(recipientId))
-                {
-                    return Tuple.Create<string, MessageRecord>("Bu kullanıcıyı engellediniz. Mesaj göndermek için önce engeli kaldırın.", null);
-                }
-                if (recipient.blockedUserIds != null && recipient.blockedUserIds.Contains(sender.id))
-                {
-                    return Tuple.Create<string, MessageRecord>("Bu kullanıcıya mesaj gönderemezsiniz.", null);
-                }
-            }
-
-            var msg = new MessageRecord
-            {
-                id = "m_" + Guid.NewGuid().ToString("N").Substring(0, 12),
-                conversationId = convId,
-                senderId = sender.id,
-                recipientId = recipientId,
-                text = text,
-                imageData = imageData,
-                createdAt = NowMs(),
-                readBy = new List<string> { sender.id },
-                deleted = false
-            };
+            List<string> audience = null;
+            MessageRecord msg = null;
+            string err = null;
 
             lock (DbLock)
             {
-                Db.messages.Add(msg);
-                SaveDatabaseLocked();
+                string otherId; GroupRecord grp;
+                if (!CanAccessConversationLocked(sender.id, convId, out otherId, out grp))
+                {
+                    err = "Bu sohbete mesaj gönderme yetkiniz yok.";
+                }
+                else if (grp != null)
+                {
+                    recipientId = "";
+                    audience = new List<string>(grp.memberIds);
+                }
+                else
+                {
+                    recipientId = otherId;
+                    var recipient = Db.users.FirstOrDefault(u => u.id == recipientId && !u.banned);
+                    if (recipient == null) err = "Alıcı kullanıcı bulunamadı.";
+                    else if (sender.blockedUserIds != null && sender.blockedUserIds.Contains(recipientId)) err = "Bu kullanıcıyı engellediniz.";
+                    else if (recipient.blockedUserIds != null && recipient.blockedUserIds.Contains(sender.id)) err = "Bu kullanıcıya mesaj gönderemezsiniz.";
+                    else audience = new List<string> { sender.id, recipientId };
+                }
+
+                if (err == null)
+                {
+                    msg = new MessageRecord
+                    {
+                        id = "m_" + Guid.NewGuid().ToString("N").Substring(0, 12),
+                        conversationId = convId,
+                        senderId = sender.id,
+                        recipientId = recipientId,
+                        text = text,
+                        imageData = imageData,
+                        createdAt = NowMs(),
+                        readBy = new List<string> { sender.id },
+                        deleted = false
+                    };
+                    Db.messages.Add(msg);
+                    SaveDatabaseLocked();
+                }
             }
 
-            var evt = new
+            if (err != null) return Tuple.Create<string, MessageRecord>(err, null);
+
+            await BroadcastToUsersAsync(audience, new
             {
                 type = "new_message",
                 message = msg,
                 senderUser = ToPublicUser(sender, false),
                 clientTempId = clientTempId
-            };
+            }).ConfigureAwait(false);
 
-            await BroadcastToUsersAsync(new[] { sender.id, recipientId }, evt).ConfigureAwait(false);
             return Tuple.Create<string, MessageRecord>(null, msg);
         }
 
         private static async Task<bool> ProcessDeleteMessage(UserRecord user, string messageId)
         {
             MessageRecord target;
-            string otherId = null;
+            List<string> audience = null;
             lock (DbLock)
             {
                 target = Db.messages.FirstOrDefault(m => m.id == messageId && (m.senderId == user.id || user.role == "admin") && !m.deleted);
@@ -1457,73 +1611,106 @@ namespace SohbetApp
                 target.text = "";
                 target.imageData = "";
                 SaveDatabaseLocked();
+
+                string otherId; GroupRecord grp;
+                if (CanAccessConversationLocked(target.senderId, target.conversationId, out otherId, out grp))
+                {
+                    audience = grp != null ? new List<string>(grp.memberIds) : new List<string> { target.senderId, otherId };
+                }
             }
 
-            CanAccessConversation(target.senderId, target.conversationId, out otherId);
-            var evt = new
+            if (audience != null)
             {
-                type = "message_deleted",
-                messageId = target.id,
-                conversationId = target.conversationId
-            };
-
-            if (target.conversationId == "general")
-            {
-                await BroadcastToAllAsync(evt).ConfigureAwait(false);
-            }
-            else
-            {
-                await BroadcastToUsersAsync(new[] { target.senderId, otherId }, evt).ConfigureAwait(false);
+                await BroadcastToUsersAsync(audience, new
+                {
+                    type = "message_deleted",
+                    messageId = target.id,
+                    conversationId = target.conversationId
+                }).ConfigureAwait(false);
             }
             return true;
         }
 
         private static async Task ProcessMarkRead(UserRecord user, string conversationId)
         {
-            string otherId;
-            if (!CanAccessConversation(user.id, conversationId, out otherId)) return;
-
             var updatedIds = new List<string>();
+            List<string> audience = null;
             lock (DbLock)
             {
-                var unread = Db.messages.Where(m =>
-                    m.conversationId == conversationId &&
-                    !m.deleted &&
-                    m.senderId != user.id &&
-                    (m.readBy == null || !m.readBy.Contains(user.id))
-                ).ToList();
+                string otherId; GroupRecord grp;
+                if (!CanAccessConversationLocked(user.id, conversationId, out otherId, out grp)) return;
 
+                var unread = Db.messages.Where(m =>
+                    m.conversationId == conversationId && !m.deleted && m.senderId != user.id &&
+                    (m.readBy == null || !m.readBy.Contains(user.id))).ToList();
                 foreach (var m in unread)
                 {
                     if (m.readBy == null) m.readBy = new List<string>();
                     m.readBy.Add(user.id);
                     updatedIds.Add(m.id);
                 }
-
                 if (updatedIds.Count > 0)
                 {
                     SaveDatabaseLocked();
+                    audience = grp != null ? new List<string>(grp.memberIds) : new List<string> { user.id, otherId };
                 }
             }
 
-            if (updatedIds.Count > 0)
+            if (updatedIds.Count > 0 && audience != null)
             {
-                var evt = new
+                await BroadcastToUsersAsync(audience, new
                 {
                     type = "messages_read",
                     conversationId = conversationId,
                     readByUserId = user.id,
                     messageIds = updatedIds
-                };
+                }).ConfigureAwait(false);
+            }
+        }
 
-                if (conversationId == "general")
+        private static async Task RemoveUserFromGroupCall(string userId, string groupId)
+        {
+            List<string> groupMembers = null;
+            List<string> remainingParticipants = null;
+            bool ended = false;
+            string callId = null;
+
+            lock (DbLock)
+            {
+                GroupCallRoom room;
+                if (!GroupCalls.TryGetValue(groupId, out room)) return;
+                if (!room.participantIds.Remove(userId)) return;
+                callId = room.callId;
+                remainingParticipants = room.participantIds.ToList();
+                var grp = Db.groups.FirstOrDefault(g => g.id == groupId);
+                groupMembers = grp != null ? new List<string>(grp.memberIds) : new List<string>(remainingParticipants);
+
+                if (room.participantIds.Count == 0)
                 {
-                    await BroadcastToAllAsync(evt).ConfigureAwait(false);
+                    GroupCalls.Remove(groupId);
+                    ended = true;
                 }
-                else
+            }
+
+            if (ended)
+            {
+                await BroadcastToUsersAsync(groupMembers, new
                 {
-                    await BroadcastToUsersAsync(new[] { user.id, otherId }, evt).ConfigureAwait(false);
-                }
+                    type = "group_call_ended",
+                    groupId = groupId,
+                    callId = callId
+                }).ConfigureAwait(false);
+            }
+            else
+            {
+                await BroadcastToUsersAsync(groupMembers, new
+                {
+                    type = "group_call_peer_left",
+                    groupId = groupId,
+                    callId = callId,
+                    userId = userId,
+                    participantIds = remainingParticipants
+                }).ConfigureAwait(false);
             }
         }
 
@@ -1531,35 +1718,18 @@ namespace SohbetApp
         {
             var token = ExtractToken(ctx.Request);
             var user = AuthenticateToken(token);
-            if (user == null)
-            {
-                ctx.Response.StatusCode = 401;
-                ctx.Response.Close();
-                return;
-            }
+            if (user == null) { ctx.Response.StatusCode = 401; ctx.Response.Close(); return; }
 
             HttpListenerWebSocketContext wsCtx;
-            try
-            {
-                wsCtx = await ctx.AcceptWebSocketAsync(null).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("WebSocket kabul hatasi: " + ex.Message);
-                ctx.Response.StatusCode = 500;
-                ctx.Response.Close();
-                return;
-            }
+            try { wsCtx = await ctx.AcceptWebSocketAsync(null).ConfigureAwait(false); }
+            catch { ctx.Response.StatusCode = 500; ctx.Response.Close(); return; }
 
             var ws = wsCtx.WebSocket;
             var conn = new ClientConnection(user.id, ws);
             var wasOnline = IsUserOnline(user.id);
             Connections[conn.ConnectionId] = conn;
 
-            lock (DbLock)
-            {
-                user.lastSeen = NowMs();
-            }
+            lock (DbLock) { user.lastSeen = NowMs(); }
 
             try
             {
@@ -1607,11 +1777,7 @@ namespace SohbetApp
                                 break;
                             }
                             ms.Write(buffer, 0, result.Count);
-                            if (ms.Length > 4 * 1024 * 1024)
-                            {
-                                await conn.SendJsonAsync(CreateSerializer().Serialize(new { type = "error", message = "Mesaj boyutu çok büyük." })).ConfigureAwait(false);
-                                break;
-                            }
+                            if (ms.Length > 4 * 1024 * 1024) break;
                         } while (!result.EndOfMessage);
 
                         if (!closedByClient && result.MessageType == WebSocketMessageType.Text && ms.Length <= 4 * 1024 * 1024)
@@ -1622,21 +1788,14 @@ namespace SohbetApp
                     }
                 }
             }
-            catch
-            {
-                // Client disconnected abruptly
-            }
+            catch { }
             finally
             {
                 ClientConnection removed;
                 Connections.TryRemove(conn.ConnectionId, out removed);
-
                 try
                 {
-                    if (ws.State == WebSocketState.Open || ws.State == WebSocketState.CloseReceived)
-                    {
-                        ws.Abort();
-                    }
+                    if (ws.State == WebSocketState.Open || ws.State == WebSocketState.CloseReceived) ws.Abort();
                     ws.Dispose();
                 }
                 catch { }
@@ -1644,13 +1803,19 @@ namespace SohbetApp
 
             if (!IsUserOnline(user.id))
             {
-                var now = NowMs();
+                List<string> activeGroupCallIds;
                 List<string> offlineAudience;
+                var now = NowMs();
                 lock (DbLock)
                 {
                     user.lastSeen = now;
                     SaveDatabaseLocked();
                     offlineAudience = GetRelatedAudienceLocked(user.id);
+                    activeGroupCallIds = GroupCalls.Values.Where(r => r.participantIds.Contains(user.id)).Select(r => r.groupId).ToList();
+                }
+                foreach (var gid in activeGroupCallIds)
+                {
+                    await RemoveUserFromGroupCall(user.id, gid).ConfigureAwait(false);
                 }
                 await BroadcastToUsersAsync(offlineAudience, new
                 {
@@ -1670,74 +1835,40 @@ namespace SohbetApp
                 payload = CreateSerializer().DeserializeObject(rawJson) as Dictionary<string, object>;
                 if (payload == null) return;
             }
-            catch
-            {
-                return;
-            }
+            catch { return; }
 
             var type = GetString(payload, "type");
-            if (type == "ping")
-            {
-                await conn.SendJsonAsync("{\"type\":\"pong\"}").ConfigureAwait(false);
-                return;
-            }
+            if (type == "ping") { await conn.SendJsonAsync("{\"type\":\"pong\"}").ConfigureAwait(false); return; }
 
             if (type == "send_message")
             {
                 var res = await ProcessSendMessage(user, payload).ConfigureAwait(false);
                 if (res.Item1 != null)
-                {
                     await conn.SendJsonAsync(CreateSerializer().Serialize(new { type = "error", message = res.Item1 })).ConfigureAwait(false);
-                }
                 return;
             }
 
-            if (type == "mark_read")
-            {
-                var convId = GetString(payload, "conversationId");
-                await ProcessMarkRead(user, convId).ConfigureAwait(false);
-                return;
-            }
-
-            if (type == "delete_message")
-            {
-                var msgId = GetString(payload, "messageId");
-                await ProcessDeleteMessage(user, msgId).ConfigureAwait(false);
-                return;
-            }
+            if (type == "mark_read") { await ProcessMarkRead(user, GetString(payload, "conversationId")).ConfigureAwait(false); return; }
+            if (type == "delete_message") { await ProcessDeleteMessage(user, GetString(payload, "messageId")).ConfigureAwait(false); return; }
 
             if (type == "typing")
             {
                 var convId = GetString(payload, "conversationId");
                 var isTyping = GetBool(payload, "isTyping");
-                string otherId;
-                if (!CanAccessConversation(user.id, convId, out otherId)) return;
-
-                var evt = new
+                List<string> targets = null;
+                lock (DbLock)
                 {
-                    type = "typing",
-                    conversationId = convId,
-                    userId = user.id,
-                    isTyping = isTyping
-                };
-
-                if (convId == "general")
-                {
-                    var json = CreateSerializer().Serialize(evt);
-                    var tasks = Connections.Values
-                        .Where(c => c.UserId != user.id && c.Socket.State == WebSocketState.Open)
-                        .Select(c => c.SendJsonAsync(json))
-                        .ToArray();
-                    await Task.WhenAll(tasks).ConfigureAwait(false);
+                    string otherId; GroupRecord grp;
+                    if (!CanAccessConversationLocked(user.id, convId, out otherId, out grp)) return;
+                    targets = grp != null
+                        ? grp.memberIds.Where(id => id != user.id).ToList()
+                        : new List<string> { otherId };
                 }
-                else if (!string.IsNullOrEmpty(otherId))
-                {
-                    await BroadcastToUsersAsync(new[] { otherId }, evt).ConfigureAwait(false);
-                }
+                await BroadcastToUsersAsync(targets, new { type = "typing", conversationId = convId, userId = user.id, isTyping = isTyping }).ConfigureAwait(false);
                 return;
             }
 
-            // ================= WEBRTC CALL SIGNALING =================
+            // ================= 1-TO-1 WEBRTC CALL SIGNALING =================
             if (type == "call_invite" || type == "call_accept" || type == "call_reject" ||
                 type == "call_end" || type == "webrtc_offer" || type == "webrtc_answer" || type == "webrtc_ice")
             {
@@ -1753,38 +1884,124 @@ namespace SohbetApp
                     if (target != null)
                     {
                         targetExists = true;
-                        if (user.blockedUserIds != null && user.blockedUserIds.Contains(targetUserId))
-                        {
-                            blockError = "Bu kullanıcıyı engellediniz.";
-                        }
-                        else if (target.blockedUserIds != null && target.blockedUserIds.Contains(user.id))
-                        {
-                            blockError = "Bu kullanıcıya arama yapılamıyor.";
-                        }
+                        if (user.blockedUserIds != null && user.blockedUserIds.Contains(targetUserId)) blockError = "Bu kullanıcıyı engellediniz.";
+                        else if (target.blockedUserIds != null && target.blockedUserIds.Contains(user.id)) blockError = "Bu kullanıcıya arama yapılamıyor.";
                     }
                 }
-
-                if (!targetExists)
-                {
-                    await conn.SendJsonAsync(CreateSerializer().Serialize(new { type = "call_error", callId = callId, message = "Kullanıcı bulunamadı." })).ConfigureAwait(false);
-                    return;
-                }
-                if (blockError != null)
-                {
-                    await conn.SendJsonAsync(CreateSerializer().Serialize(new { type = "call_error", callId = callId, message = blockError })).ConfigureAwait(false);
-                    return;
-                }
-                if (type == "call_invite" && !IsUserOnline(targetUserId))
-                {
-                    await conn.SendJsonAsync(CreateSerializer().Serialize(new { type = "call_error", callId = callId, message = "Kullanıcı şu an çevrimdışı." })).ConfigureAwait(false);
-                    return;
-                }
+                if (!targetExists) { await conn.SendJsonAsync(CreateSerializer().Serialize(new { type = "call_error", callId = callId, message = "Kullanıcı bulunamadı." })).ConfigureAwait(false); return; }
+                if (blockError != null) { await conn.SendJsonAsync(CreateSerializer().Serialize(new { type = "call_error", callId = callId, message = blockError })).ConfigureAwait(false); return; }
+                if (type == "call_invite" && !IsUserOnline(targetUserId)) { await conn.SendJsonAsync(CreateSerializer().Serialize(new { type = "call_error", callId = callId, message = "Kullanıcı şu an çevrimdışı." })).ConfigureAwait(false); return; }
 
                 var relay = new Dictionary<string, object>();
-                foreach (var kv in payload)
+                foreach (var kv in payload) relay[kv.Key] = kv.Value;
+                relay["fromUserId"] = user.id;
+                await BroadcastToUsersAsync(new[] { targetUserId }, relay).ConfigureAwait(false);
+                return;
+            }
+
+            // ================= GROUP WEBRTC CALL SIGNALING (MESH) =================
+            if (type == "group_call_start" || type == "group_call_join")
+            {
+                var groupId = GetString(payload, "groupId").Trim();
+                var callType = GetString(payload, "callType").Trim() == "video" ? "video" : "audio";
+
+                GroupCallRoom room = null;
+                List<string> existingPeers = null;
+                List<string> otherGroupMembers = null;
+                string groupName = "";
+                bool isNewRoom = false;
+
+                lock (DbLock)
                 {
-                    relay[kv.Key] = kv.Value;
+                    var grp = Db.groups.FirstOrDefault(g => g.id == groupId);
+                    if (grp == null || !grp.memberIds.Contains(user.id)) return;
+                    groupName = grp.name;
+
+                    if (!GroupCalls.TryGetValue(groupId, out room))
+                    {
+                        isNewRoom = true;
+                        room = new GroupCallRoom
+                        {
+                            groupId = groupId,
+                            callId = "gc_" + Guid.NewGuid().ToString("N").Substring(0, 10),
+                            callType = callType,
+                            startedBy = user.id,
+                            startedAt = NowMs()
+                        };
+                        GroupCalls[groupId] = room;
+                    }
+
+                    existingPeers = room.participantIds.Where(id => id != user.id).ToList();
+                    room.participantIds.Add(user.id);
+                    otherGroupMembers = grp.memberIds.Where(id => id != user.id).ToList();
                 }
+
+                await conn.SendJsonAsync(CreateSerializer().Serialize(new
+                {
+                    type = "group_call_joined",
+                    groupId = groupId,
+                    callId = room.callId,
+                    callType = room.callType,
+                    existingPeerIds = existingPeers,
+                    participantIds = existingPeers.Concat(new[] { user.id }).ToList()
+                })).ConfigureAwait(false);
+
+                if (existingPeers.Count > 0)
+                {
+                    await BroadcastToUsersAsync(existingPeers, new
+                    {
+                        type = "group_call_peer_joined",
+                        groupId = groupId,
+                        callId = room.callId,
+                        userId = user.id,
+                        user = ToPublicUser(user, false),
+                        participantIds = existingPeers.Concat(new[] { user.id }).ToList()
+                    }).ConfigureAwait(false);
+                }
+
+                var nonJoinedMembers = otherGroupMembers.Where(id => !existingPeers.Contains(id)).ToList();
+                if (nonJoinedMembers.Count > 0)
+                {
+                    await BroadcastToUsersAsync(nonJoinedMembers, new
+                    {
+                        type = isNewRoom ? "group_call_ring" : "group_call_update",
+                        groupId = groupId,
+                        groupName = groupName,
+                        callId = room.callId,
+                        callType = room.callType,
+                        fromUserId = user.id,
+                        participantIds = existingPeers.Concat(new[] { user.id }).ToList()
+                    }).ConfigureAwait(false);
+                }
+                return;
+            }
+
+            if (type == "group_call_leave")
+            {
+                var groupId = GetString(payload, "groupId").Trim();
+                await RemoveUserFromGroupCall(user.id, groupId).ConfigureAwait(false);
+                return;
+            }
+
+            if (type == "group_webrtc_offer" || type == "group_webrtc_answer" || type == "group_webrtc_ice")
+            {
+                var groupId = GetString(payload, "groupId").Trim();
+                var targetUserId = GetString(payload, "targetUserId").Trim();
+                if (string.IsNullOrEmpty(targetUserId) || targetUserId == user.id) return;
+
+                bool allowed = false;
+                lock (DbLock)
+                {
+                    var grp = Db.groups.FirstOrDefault(g => g.id == groupId);
+                    if (grp != null && grp.memberIds.Contains(user.id) && grp.memberIds.Contains(targetUserId))
+                    {
+                        allowed = true;
+                    }
+                }
+                if (!allowed) return;
+
+                var relay = new Dictionary<string, object>();
+                foreach (var kv in payload) relay[kv.Key] = kv.Value;
                 relay["fromUserId"] = user.id;
                 await BroadcastToUsersAsync(new[] { targetUserId }, relay).ConfigureAwait(false);
             }
@@ -1797,10 +2014,7 @@ namespace SohbetApp
             if (args.Length > 0)
             {
                 int parsed;
-                if (int.TryParse(args[0], out parsed) && parsed > 0 && parsed < 65536)
-                {
-                    port = parsed;
-                }
+                if (int.TryParse(args[0], out parsed) && parsed > 0 && parsed < 65536) port = parsed;
             }
 
             var baseDir = AppDomain.CurrentDomain.BaseDirectory;
@@ -1821,23 +2035,13 @@ namespace SohbetApp
             var listener = new HttpListener();
             var prefix = string.Format("http://localhost:{0}/", port);
             listener.Prefixes.Add(prefix);
-
-            try
-            {
-                listener.Start();
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("Sunucu baslatilamadi (" + prefix + "): " + ex.Message);
-                Environment.Exit(1);
-                return;
-            }
+            try { listener.Start(); }
+            catch (Exception ex) { Console.WriteLine("Sunucu baslatilamadi (" + prefix + "): " + ex.Message); Environment.Exit(1); return; }
 
             Console.WriteLine("==========================================");
             Console.WriteLine("  Sohbet Uygulamasi Sunucusu Calisiyor!");
             Console.WriteLine("  Adres: " + prefix);
             Console.WriteLine("  Veritabani: " + DbFilePath);
-            Console.WriteLine("  Kapatmak icin Ctrl+C tuslarina basin.");
             Console.WriteLine("==========================================");
 
             while (listener.IsListening)
@@ -1847,14 +2051,8 @@ namespace SohbetApp
                     var ctx = listener.GetContext();
                     Task.Run(() => HandleHttpRequest(ctx));
                 }
-                catch (HttpListenerException)
-                {
-                    break;
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine("Istek kabul hatasi: " + ex.Message);
-                }
+                catch (HttpListenerException) { break; }
+                catch (Exception ex) { Console.WriteLine("Istek hatasi: " + ex.Message); }
             }
         }
     }

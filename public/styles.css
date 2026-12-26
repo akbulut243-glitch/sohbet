@@ -1009,3 +1009,115 @@ html[data-theme="light"] .form-error { color: #b91c1c; }
 }
 .toast.error { border-color: rgba(239, 68, 68, 0.55); }
 .toast.success { border-color: rgba(0, 168, 132, 0.55); }
+
+/* ================= GROUPS & GROUP CALL GRID ================= */
+.group-call-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  background: #005c4b;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+.gcb-left { display: flex; align-items: center; gap: 8px; }
+
+.msg-sender-tag {
+  font-size: 11.5px;
+  font-weight: 700;
+  margin-bottom: 3px;
+  display: block;
+}
+
+.member-picker {
+  max-height: 160px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.picker-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.picker-row:active { background: var(--bg-hover); }
+.picker-row input { width: 18px; height: 18px; accent-color: var(--accent); flex-shrink: 0; }
+
+.group-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--bg-active);
+  color: var(--accent);
+  margin-left: 4px;
+}
+
+.group-call-grid {
+  width: 100%;
+  height: 100%;
+  padding: 10px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  align-content: center;
+  overflow-y: auto;
+}
+.group-call-grid.count-1 { grid-template-columns: 1fr; }
+.group-call-grid.count-2 { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+
+.gc-tile {
+  position: relative;
+  width: 100%;
+  min-height: 165px;
+  height: 100%;
+  max-height: 44vh;
+  border-radius: 18px;
+  background: #16242c;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.gc-tile video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000;
+}
+.gc-tile video.mirror { transform: scaleX(-1); }
+.gc-tile-avatar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  z-index: 1;
+}
+.gc-tile-label {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  background: rgba(11, 20, 26, 0.72);
+  color: #fff;
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 700;
+  z-index: 2;
+}
+

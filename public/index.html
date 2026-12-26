@@ -120,6 +120,14 @@
           <span id="me-role-badge" class="role-badge admin hidden">Admin</span>
         </div>
         <div class="m-topbar-actions">
+          <button id="btn-open-create-group" class="icon-btn accent-icon" type="button" title="Yeni Grup Kur">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+              <circle cx="9" cy="7" r="4"></circle>
+              <line x1="20" y1="8" x2="20" y2="14"></line>
+              <line x1="23" y1="11" x2="17" y2="11"></line>
+            </svg>
+          </button>
           <button id="btn-toggle-search" class="icon-btn" type="button" title="Ara">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="11" cy="11" r="8"></circle>
@@ -364,6 +372,15 @@
         </div>
       </header>
 
+      <!-- Active Group Call Join Banner -->
+      <div id="group-call-banner" class="group-call-banner hidden">
+        <div class="gcb-left">
+          <span class="call-live-dot"></span>
+          <span id="group-call-banner-text">Toplu arama sürüyor</span>
+        </div>
+        <button id="btn-join-group-call" class="btn-primary btn-xs" type="button">Katıl</button>
+      </div>
+
       <div id="messages-container" class="messages-container">
         <div id="messages-list" class="messages-list"></div>
         <div id="typing-bar" class="typing-bar hidden">
@@ -421,6 +438,37 @@
       </header>
       <div id="info-sheet-body" class="m-dash-scroll"></div>
     </section>
+
+    <!-- ================= BOTTOM SHEET: CREATE GROUP ================= -->
+    <div id="create-group-modal" class="sheet-backdrop hidden">
+      <div class="bottom-sheet">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <h3>Yeni Grup Kur</h3>
+          <button id="btn-close-create-group" class="icon-btn xs" type="button">&times;</button>
+        </div>
+        <form id="create-group-form" class="m-form">
+          <div class="field">
+            <label for="grp-name">Grup Adı</label>
+            <input id="grp-name" type="text" placeholder="Örn: Aile, Arkadaşlar..." maxlength="50" required />
+          </div>
+          <div class="field">
+            <label for="grp-desc">Açıklama (İsteğe bağlı)</label>
+            <input id="grp-desc" type="text" placeholder="Grup hakkında kısa not" maxlength="150" />
+          </div>
+          <div class="field">
+            <label>Grup Rengi</label>
+            <div id="grp-colors" class="color-swatches"></div>
+          </div>
+          <div class="field">
+            <label>Kişilerinden Üye Seç</label>
+            <div id="grp-member-picker" class="member-picker"></div>
+          </div>
+          <div id="create-group-error" class="form-error hidden"></div>
+          <button class="btn-primary full" type="submit">Grubu Oluştur</button>
+        </form>
+      </div>
+    </div>
 
     <!-- ================= BOTTOM SHEET: ADD CONTACT ================= -->
     <div id="add-contact-modal" class="sheet-backdrop hidden">
@@ -532,8 +580,12 @@
       </div>
 
       <div class="call-stage">
-        <video id="remote-video" class="remote-video hidden" autoplay playsinline></video>
-        <audio id="remote-audio" autoplay></audio>
+        <video id="remote-video" class="remote-video hidden" autoplay playsinline webkit-playsinline muted></video>
+        <audio id="remote-audio" autoplay playsinline webkit-playsinline></audio>
+        <div id="remote-audio-pool" class="hidden"></div>
+
+        <!-- Group Call Multi-Participant Video/Avatar Grid -->
+        <div id="group-call-grid" class="group-call-grid hidden"></div>
 
         <div id="call-voice-stage" class="call-center">
           <div class="call-ring-wrap">
@@ -545,7 +597,7 @@
           <div id="call-stage-sub" class="call-peer-sub">Aranıyor...</div>
         </div>
 
-        <video id="local-video" class="local-video hidden" autoplay playsinline muted></video>
+        <video id="local-video" class="local-video hidden" autoplay playsinline webkit-playsinline muted></video>
       </div>
 
       <div class="call-controls-bar">

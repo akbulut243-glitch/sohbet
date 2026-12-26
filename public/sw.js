@@ -1,8 +1,9 @@
-const CACHE_NAME = "sohbet-mobil-v1";
+const CACHE_NAME = "sohbet-mobil-v2";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
   "/styles.css",
+  "/config.js",
   "/app.js",
   "/manifest.json",
   "/icon.svg"
