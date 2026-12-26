@@ -26,6 +26,7 @@ namespace SohbetApp
         public string role { get; set; }
         public bool banned { get; set; }
         public List<string> blockedUserIds { get; set; }
+        public List<string> contactIds { get; set; }
         public long createdAt { get; set; }
         public long lastSeen { get; set; }
 
@@ -33,6 +34,7 @@ namespace SohbetApp
         {
             role = "user";
             blockedUserIds = new List<string>();
+            contactIds = new List<string>();
         }
     }
 
@@ -236,6 +238,7 @@ namespace SohbetApp
                                     dirty = true;
                                 }
                                 if (u.blockedUserIds == null) { u.blockedUserIds = new List<string>(); dirty = true; }
+                                if (u.contactIds == null) { u.contactIds = new List<string>(); dirty = true; }
                             }
                             foreach (var s in Db.sessions)
                             {
@@ -310,8 +313,53 @@ namespace SohbetApp
             if (includePrivate)
             {
                 dict["blockedUserIds"] = u.blockedUserIds != null ? new List<string>(u.blockedUserIds) : new List<string>();
+                dict["contactIds"] = u.contactIds != null ? new List<string>(u.contactIds) : new List<string>();
             }
             return dict;
+        }
+
+        private static HashSet<string> GetVisibleUserIdsLocked(UserRecord viewer)
+        {
+            var ids = new HashSet<string>();
+            ids.Add(viewer.id);
+            if (viewer.contactIds != null)
+            {
+                foreach (var cid in viewer.contactIds) ids.Add(cid);
+            }
+            foreach (var m in Db.messages)
+            {
+                if (m.conversationId != null && m.conversationId.StartsWith("dm:"))
+                {
+                    if (m.senderId == viewer.id && !string.IsNullOrEmpty(m.recipientId)) ids.Add(m.recipientId);
+                    else if (m.recipientId == viewer.id && !string.IsNullOrEmpty(m.senderId)) ids.Add(m.senderId);
+                }
+            }
+            return ids;
+        }
+
+        private static List<string> GetRelatedAudienceLocked(string subjectUserId)
+        {
+            var audience = new HashSet<string>();
+            audience.Add(subjectUserId);
+            foreach (var u in Db.users)
+            {
+                if (u.role == "admin") audience.Add(u.id);
+                if (u.contactIds != null && u.contactIds.Contains(subjectUserId)) audience.Add(u.id);
+            }
+            foreach (var m in Db.messages)
+            {
+                if (m.conversationId != null && m.conversationId.StartsWith("dm:"))
+                {
+                    if (m.senderId == subjectUserId && !string.IsNullOrEmpty(m.recipientId)) audience.Add(m.recipientId);
+                    else if (m.recipientId == subjectUserId && !string.IsNullOrEmpty(m.senderId)) audience.Add(m.senderId);
+                }
+            }
+            return audience.ToList();
+        }
+
+        private static List<string> GetAdminUserIdsLocked()
+        {
+            return Db.users.Where(u => u.role == "admin").Select(u => u.id).ToList();
         }
 
         private static string SummarizeUserAgent(string ua)
@@ -343,7 +391,6 @@ namespace SohbetApp
         private static bool CanAccessConversation(string userId, string conversationId, out string otherUserId)
         {
             otherUserId = null;
-            if (conversationId == "general") return true;
             if (string.IsNullOrEmpty(conversationId) || !conversationId.StartsWith("dm:")) return false;
             var parts = conversationId.Split(':');
             if (parts.Length != 3) return false;
@@ -600,6 +647,7 @@ namespace SohbetApp
                                 role = isOwner ? "admin" : "user",
                                 banned = false,
                                 blockedUserIds = new List<string>(),
+                                contactIds = new List<string>(),
                                 createdAt = now,
                                 lastSeen = now
                             };
@@ -623,7 +671,9 @@ namespace SohbetApp
                         return;
                     }
 
-                    await BroadcastToAllAsync(new { type = "user_registered", user = ToPublicUser(newUser, false) }).ConfigureAwait(false);
+                    List<string> adminIds;
+                    lock (DbLock) { adminIds = GetAdminUserIdsLocked(); }
+                    await BroadcastToUsersAsync(adminIds, new { type = "user_registered", user = ToPublicUser(newUser, false) }).ConfigureAwait(false);
                     await SendJsonResponse(res, 201, new { token = token, user = ToPublicUser(newUser, true) }).ConfigureAwait(false);
                     return;
                 }
@@ -732,8 +782,74 @@ namespace SohbetApp
                         SaveDatabaseLocked();
                     }
 
-                    await BroadcastToAllAsync(new { type = "user_updated", user = ToPublicUser(currentUser, false) }).ConfigureAwait(false);
+                    List<string> audience;
+                    lock (DbLock) { audience = GetRelatedAudienceLocked(currentUser.id); }
+                    await BroadcastToUsersAsync(audience, new { type = "user_updated", user = ToPublicUser(currentUser, false) }).ConfigureAwait(false);
                     await SendJsonResponse(res, 200, new { user = ToPublicUser(currentUser, true) }).ConfigureAwait(false);
+                    return;
+                }
+
+                // ================= CONTACTS (WHATSAPP-STYLE PRIVATE CONTACT LIST) =================
+                if (path == "/api/contacts" && method == "POST")
+                {
+                    var body = await ReadJsonBody(req).ConfigureAwait(false);
+                    var targetUsername = GetString(body, "username").Trim().ToLowerInvariant().TrimStart('@');
+                    if (string.IsNullOrEmpty(targetUsername))
+                    {
+                        await SendJsonResponse(res, 400, new { error = "Lütfen bir kullanıcı adı girin." }).ConfigureAwait(false);
+                        return;
+                    }
+
+                    UserRecord target = null;
+                    string errMsg = null;
+                    lock (DbLock)
+                    {
+                        target = Db.users.FirstOrDefault(u => u.username == targetUsername && !u.banned);
+                        if (target == null)
+                        {
+                            errMsg = "Bu kullanıcı adına sahip bir hesap bulunamadı.";
+                        }
+                        else if (target.id == currentUser.id)
+                        {
+                            errMsg = "Kendinizi kişi olarak ekleyemezsiniz.";
+                        }
+                        else
+                        {
+                            if (currentUser.contactIds == null) currentUser.contactIds = new List<string>();
+                            if (!currentUser.contactIds.Contains(target.id))
+                            {
+                                currentUser.contactIds.Add(target.id);
+                                SaveDatabaseLocked();
+                            }
+                        }
+                    }
+
+                    if (errMsg != null)
+                    {
+                        await SendJsonResponse(res, target == null ? 404 : 400, new { error = errMsg }).ConfigureAwait(false);
+                        return;
+                    }
+
+                    await SendJsonResponse(res, 200, new
+                    {
+                        user = ToPublicUser(target, false),
+                        contactIds = currentUser.contactIds
+                    }).ConfigureAwait(false);
+                    return;
+                }
+
+                if (path.StartsWith("/api/contacts/") && method == "DELETE")
+                {
+                    var targetId = path.Substring("/api/contacts/".Length);
+                    lock (DbLock)
+                    {
+                        if (currentUser.contactIds != null)
+                        {
+                            currentUser.contactIds.RemoveAll(id => id == targetId);
+                            SaveDatabaseLocked();
+                        }
+                    }
+                    await SendJsonResponse(res, 200, new { ok = true, contactIds = currentUser.contactIds ?? new List<string>() }).ConfigureAwait(false);
                     return;
                 }
 
@@ -984,6 +1100,7 @@ namespace SohbetApp
                                     role = role,
                                     banned = false,
                                     blockedUserIds = new List<string>(),
+                                    contactIds = new List<string>(),
                                     createdAt = now,
                                     lastSeen = now
                                 };
@@ -999,7 +1116,9 @@ namespace SohbetApp
                         }
 
                         var pub = ToPublicUser(created, false);
-                        await BroadcastToAllAsync(new { type = "user_registered", user = pub }).ConfigureAwait(false);
+                        List<string> admIds;
+                        lock (DbLock) { admIds = GetAdminUserIdsLocked(); }
+                        await BroadcastToUsersAsync(admIds, new { type = "user_registered", user = pub }).ConfigureAwait(false);
                         await SendJsonResponse(res, 201, new { user = pub }).ConfigureAwait(false);
                         return;
                     }
@@ -1081,6 +1200,7 @@ namespace SohbetApp
                                 foreach (var u in Db.users)
                                 {
                                     if (u.blockedUserIds != null) u.blockedUserIds.RemoveAll(id => id == targetId);
+                                    if (u.contactIds != null) u.contactIds.RemoveAll(id => id == targetId);
                                 }
                                 SaveDatabaseLocked();
                             }
@@ -1101,18 +1221,22 @@ namespace SohbetApp
                     return;
                 }
 
-                // List users
+                // List ONLY visible users (self + added contacts + existing DM partners)
                 if (path == "/api/users" && method == "GET")
                 {
                     List<Dictionary<string, object>> list;
+                    List<string> visibleOnline;
                     lock (DbLock)
                     {
+                        var visibleIds = GetVisibleUserIdsLocked(currentUser);
                         list = Db.users
+                            .Where(u => visibleIds.Contains(u.id))
                             .OrderBy(u => u.displayName, StringComparer.CurrentCultureIgnoreCase)
                             .Select(u => ToPublicUser(u, u.id == currentUser.id))
                             .ToList();
+                        visibleOnline = GetOnlineUserIds().Where(id => visibleIds.Contains(id)).ToList();
                     }
-                    await SendJsonResponse(res, 200, new { users = list, onlineUserIds = GetOnlineUserIds() }).ConfigureAwait(false);
+                    await SendJsonResponse(res, 200, new { users = list, onlineUserIds = visibleOnline }).ConfigureAwait(false);
                     return;
                 }
 
@@ -1246,7 +1370,11 @@ namespace SohbetApp
 
             if (string.IsNullOrEmpty(convId))
             {
-                convId = !string.IsNullOrEmpty(recipientId) ? MakeDmConversationId(sender.id, recipientId) : "general";
+                if (string.IsNullOrEmpty(recipientId))
+                {
+                    return Tuple.Create<string, MessageRecord>("Lütfen mesaj göndermek için bir kişi seçin.", null);
+                }
+                convId = MakeDmConversationId(sender.id, recipientId);
             }
 
             string otherId;
@@ -1255,29 +1383,22 @@ namespace SohbetApp
                 return Tuple.Create<string, MessageRecord>("Bu sohbete mesaj gönderme yetkiniz yok.", null);
             }
 
-            if (convId != "general")
+            recipientId = otherId;
+            lock (DbLock)
             {
-                recipientId = otherId;
-                lock (DbLock)
+                var recipient = Db.users.FirstOrDefault(u => u.id == recipientId && !u.banned);
+                if (recipient == null)
                 {
-                    var recipient = Db.users.FirstOrDefault(u => u.id == recipientId);
-                    if (recipient == null)
-                    {
-                        return Tuple.Create<string, MessageRecord>("Alıcı kullanıcı bulunamadı.", null);
-                    }
-                    if (sender.blockedUserIds != null && sender.blockedUserIds.Contains(recipientId))
-                    {
-                        return Tuple.Create<string, MessageRecord>("Bu kullanıcıyı engellediniz. Mesaj göndermek için önce engeli kaldırın.", null);
-                    }
-                    if (recipient.blockedUserIds != null && recipient.blockedUserIds.Contains(sender.id))
-                    {
-                        return Tuple.Create<string, MessageRecord>("Bu kullanıcıya mesaj gönderemezsiniz.", null);
-                    }
+                    return Tuple.Create<string, MessageRecord>("Alıcı kullanıcı bulunamadı.", null);
                 }
-            }
-            else
-            {
-                recipientId = "";
+                if (sender.blockedUserIds != null && sender.blockedUserIds.Contains(recipientId))
+                {
+                    return Tuple.Create<string, MessageRecord>("Bu kullanıcıyı engellediniz. Mesaj göndermek için önce engeli kaldırın.", null);
+                }
+                if (recipient.blockedUserIds != null && recipient.blockedUserIds.Contains(sender.id))
+                {
+                    return Tuple.Create<string, MessageRecord>("Bu kullanıcıya mesaj gönderemezsiniz.", null);
+                }
             }
 
             var msg = new MessageRecord
@@ -1303,18 +1424,11 @@ namespace SohbetApp
             {
                 type = "new_message",
                 message = msg,
+                senderUser = ToPublicUser(sender, false),
                 clientTempId = clientTempId
             };
 
-            if (convId == "general")
-            {
-                await BroadcastToAllAsync(evt).ConfigureAwait(false);
-            }
-            else
-            {
-                await BroadcastToUsersAsync(new[] { sender.id, recipientId }, evt).ConfigureAwait(false);
-            }
-
+            await BroadcastToUsersAsync(new[] { sender.id, recipientId }, evt).ConfigureAwait(false);
             return Tuple.Create<string, MessageRecord>(null, msg);
         }
 
@@ -1436,16 +1550,25 @@ namespace SohbetApp
 
             try
             {
+                List<string> initialOnline;
+                List<string> presenceAudience;
+                lock (DbLock)
+                {
+                    var vis = GetVisibleUserIdsLocked(user);
+                    initialOnline = GetOnlineUserIds().Where(id => vis.Contains(id)).ToList();
+                    presenceAudience = GetRelatedAudienceLocked(user.id);
+                }
+
                 await conn.SendJsonAsync(CreateSerializer().Serialize(new
                 {
                     type = "connected",
                     userId = user.id,
-                    onlineUserIds = GetOnlineUserIds()
+                    onlineUserIds = initialOnline
                 })).ConfigureAwait(false);
 
                 if (!wasOnline)
                 {
-                    await BroadcastToAllAsync(new
+                    await BroadcastToUsersAsync(presenceAudience, new
                     {
                         type = "presence",
                         userId = user.id,
@@ -1509,12 +1632,14 @@ namespace SohbetApp
             if (!IsUserOnline(user.id))
             {
                 var now = NowMs();
+                List<string> offlineAudience;
                 lock (DbLock)
                 {
                     user.lastSeen = now;
                     SaveDatabaseLocked();
+                    offlineAudience = GetRelatedAudienceLocked(user.id);
                 }
-                await BroadcastToAllAsync(new
+                await BroadcastToUsersAsync(offlineAudience, new
                 {
                     type = "presence",
                     userId = user.id,

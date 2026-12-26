@@ -137,6 +137,7 @@ function createJsonStore() {
           }
           if (typeof u.banned !== "boolean") u.banned = false;
           if (!Array.isArray(u.blockedUserIds)) u.blockedUserIds = [];
+          if (!Array.isArray(u.contactIds)) u.contactIds = [];
         });
         db.sessions.forEach((s) => {
           if (!s.id) s.id = shortId("s_", 8);
@@ -194,6 +195,9 @@ function createJsonStore() {
       db.users.forEach((u) => {
         if (Array.isArray(u.blockedUserIds)) {
           u.blockedUserIds = u.blockedUserIds.filter((b) => b !== id);
+        }
+        if (Array.isArray(u.contactIds)) {
+          u.contactIds = u.contactIds.filter((c) => c !== id);
         }
       });
       save();
@@ -260,6 +264,16 @@ function createJsonStore() {
         }
       });
       return { totalMessagesSent: sent, totalMessagesReceived: recv, dmConversationsCount: dmSet.size };
+    },
+    async getDmPartnerIds(userId) {
+      const set = new Set();
+      for (const m of db.messages) {
+        if (m.conversationId && m.conversationId.startsWith("dm:")) {
+          if (m.senderId === userId && m.recipientId) set.add(m.recipientId);
+          else if (m.recipientId === userId && m.senderId) set.add(m.senderId);
+        }
+      }
+      return Array.from(set);
     },
     async getConversationsForUser(userId) {
       const grouped = new Map();
@@ -331,6 +345,7 @@ function createPostgresStore(connString) {
       role: row.role || "user",
       banned: !!row.banned,
       blockedUserIds: Array.isArray(row.blocked_user_ids) ? row.blocked_user_ids : [],
+      contactIds: Array.isArray(row.contact_ids) ? row.contact_ids : [],
       createdAt: Number(row.created_at),
       lastSeen: Number(row.last_seen)
     };
@@ -366,6 +381,7 @@ function createPostgresStore(connString) {
           role TEXT NOT NULL DEFAULT 'user',
           banned BOOLEAN NOT NULL DEFAULT FALSE,
           blocked_user_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+          contact_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
           created_at BIGINT NOT NULL,
           last_seen BIGINT NOT NULL
         )
@@ -373,6 +389,7 @@ function createPostgresStore(connString) {
       await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user'");
       await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS banned BOOLEAN NOT NULL DEFAULT FALSE");
       await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked_user_ids JSONB NOT NULL DEFAULT '[]'::jsonb");
+      await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS contact_ids JSONB NOT NULL DEFAULT '[]'::jsonb");
       await pool.query(`
         CREATE TABLE IF NOT EXISTS sessions (
           token TEXT PRIMARY KEY,
@@ -415,12 +432,13 @@ function createPostgresStore(connString) {
     },
     async createUser(user) {
       await pool.query(
-        `INSERT INTO users (id, username, display_name, password_hash, password_salt, avatar_color, bio, role, banned, blocked_user_ids, created_at, last_seen)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12)`,
+        `INSERT INTO users (id, username, display_name, password_hash, password_salt, avatar_color, bio, role, banned, blocked_user_ids, contact_ids, created_at, last_seen)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12,$13)`,
         [
           user.id, user.username, user.displayName, user.passwordHash, user.passwordSalt,
           user.avatarColor, user.bio, user.role || "user", !!user.banned,
-          JSON.stringify(user.blockedUserIds || []), user.createdAt, user.lastSeen
+          JSON.stringify(user.blockedUserIds || []), JSON.stringify(user.contactIds || []),
+          user.createdAt, user.lastSeen
         ]
       );
       return user;
@@ -431,12 +449,13 @@ function createPostgresStore(connString) {
       const next = Object.assign({}, current, patch);
       await pool.query(
         `UPDATE users SET display_name=$2, bio=$3, avatar_color=$4, last_seen=$5,
-                          password_hash=$6, password_salt=$7, role=$8, banned=$9, blocked_user_ids=$10::jsonb
+                          password_hash=$6, password_salt=$7, role=$8, banned=$9,
+                          blocked_user_ids=$10::jsonb, contact_ids=$11::jsonb
          WHERE id=$1`,
         [
           id, next.displayName, next.bio, next.avatarColor, next.lastSeen,
           next.passwordHash, next.passwordSalt, next.role, !!next.banned,
-          JSON.stringify(next.blockedUserIds || [])
+          JSON.stringify(next.blockedUserIds || []), JSON.stringify(next.contactIds || [])
         ]
       );
       return next;
@@ -525,11 +544,19 @@ function createPostgresStore(connString) {
         dmConversationsCount: r3.rows[0].cnt
       };
     },
+    async getDmPartnerIds(userId) {
+      const r = await pool.query(
+        `SELECT DISTINCT CASE WHEN sender_id = $1 THEN recipient_id ELSE sender_id END AS partner
+         FROM messages
+         WHERE conversation_id LIKE 'dm:%' AND (sender_id = $1 OR recipient_id = $1)`,
+        [userId]
+      );
+      return r.rows.map((x) => x.partner).filter(Boolean);
+    },
     async getConversationsForUser(userId) {
       const r = await pool.query(
         `SELECT * FROM messages
-         WHERE conversation_id = 'general'
-            OR conversation_id LIKE $1
+         WHERE conversation_id LIKE $1
             OR conversation_id LIKE $2
          ORDER BY created_at ASC`,
         [`dm:${userId}:%`, `dm:%:${userId}`]
@@ -613,8 +640,36 @@ function toPublicUser(u, includePrivate = false) {
   };
   if (includePrivate) {
     obj.blockedUserIds = Array.isArray(u.blockedUserIds) ? [...u.blockedUserIds] : [];
+    obj.contactIds = Array.isArray(u.contactIds) ? [...u.contactIds] : [];
   }
   return obj;
+}
+
+async function getVisibleUserIds(viewer) {
+  const set = new Set([viewer.id]);
+  (viewer.contactIds || []).forEach((id) => set.add(id));
+  const partners = await store.getDmPartnerIds(viewer.id);
+  partners.forEach((id) => set.add(id));
+  return set;
+}
+
+async function getRelatedAudience(subjectUserId) {
+  const set = new Set([subjectUserId]);
+  const [users, partners] = await Promise.all([
+    store.listUsers(),
+    store.getDmPartnerIds(subjectUserId)
+  ]);
+  users.forEach((u) => {
+    if (u.role === "admin") set.add(u.id);
+    if ((u.contactIds || []).includes(subjectUserId)) set.add(u.id);
+  });
+  partners.forEach((id) => set.add(id));
+  return Array.from(set);
+}
+
+async function getAdminUserIds() {
+  const users = await store.listUsers();
+  return users.filter((u) => u.role === "admin").map((u) => u.id);
 }
 
 function makeDmId(u1, u2) {
@@ -622,7 +677,6 @@ function makeDmId(u1, u2) {
 }
 
 function canAccessConversation(userId, convId) {
-  if (convId === "general") return { allowed: true, otherUserId: null };
   if (!convId || !convId.startsWith("dm:")) return { allowed: false, otherUserId: null };
   const parts = convId.split(":");
   if (parts.length !== 3) return { allowed: false, otherUserId: null };
@@ -762,7 +816,8 @@ async function processSendMessage(sender, payload) {
   }
 
   if (!convId) {
-    convId = recipientId ? makeDmId(freshSender.id, recipientId) : "general";
+    if (!recipientId) return { error: "Lütfen mesaj göndermek için bir kişi seçin." };
+    convId = makeDmId(freshSender.id, recipientId);
   }
 
   const access = canAccessConversation(freshSender.id, convId);
@@ -770,18 +825,14 @@ async function processSendMessage(sender, payload) {
     return { error: "Bu sohbete mesaj gönderme yetkiniz yok." };
   }
 
-  if (convId !== "general") {
-    recipientId = access.otherUserId;
-    const targetUser = await store.findUserById(recipientId);
-    if (!targetUser) return { error: "Alıcı kullanıcı bulunamadı." };
-    if ((freshSender.blockedUserIds || []).includes(recipientId)) {
-      return { error: "Bu kullanıcıyı engellediniz. Mesaj göndermek için önce engeli kaldırın." };
-    }
-    if ((targetUser.blockedUserIds || []).includes(freshSender.id)) {
-      return { error: "Bu kullanıcıya mesaj gönderemezsiniz." };
-    }
-  } else {
-    recipientId = "";
+  recipientId = access.otherUserId;
+  const targetUser = await store.findUserById(recipientId);
+  if (!targetUser || targetUser.banned) return { error: "Alıcı kullanıcı bulunamadı." };
+  if ((freshSender.blockedUserIds || []).includes(recipientId)) {
+    return { error: "Bu kullanıcıyı engellediniz. Mesaj göndermek için önce engeli kaldırın." };
+  }
+  if ((targetUser.blockedUserIds || []).includes(freshSender.id)) {
+    return { error: "Bu kullanıcıya mesaj gönderemezsiniz." };
   }
 
   const msg = {
@@ -798,12 +849,13 @@ async function processSendMessage(sender, payload) {
 
   await store.addMessage(msg);
 
-  const evt = { type: "new_message", message: msg, clientTempId };
-  if (convId === "general") {
-    broadcastAll(evt);
-  } else {
-    broadcastUsers([freshSender.id, recipientId], evt);
-  }
+  const evt = {
+    type: "new_message",
+    message: msg,
+    senderUser: toPublicUser(freshSender, false),
+    clientTempId
+  };
+  broadcastUsers([freshSender.id, recipientId], evt);
 
   return { message: msg };
 }
@@ -909,6 +961,7 @@ const server = http.createServer(async (req, res) => {
         role: isOwner ? "admin" : "user",
         banned: false,
         blockedUserIds: [],
+        contactIds: [],
         createdAt: now,
         lastSeen: now
       };
@@ -923,7 +976,8 @@ const server = http.createServer(async (req, res) => {
         createdAt: now
       });
 
-      broadcastAll({ type: "user_registered", user: toPublicUser(user, false) });
+      const adminIds = await getAdminUserIds();
+      broadcastUsers(adminIds, { type: "user_registered", user: toPublicUser(user, false) });
       return sendJson(res, 201, { token, user: toPublicUser(user, true) });
     }
 
@@ -991,8 +1045,35 @@ const server = http.createServer(async (req, res) => {
       if (HEX_COLOR_RE.test(avatarColor)) patch.avatarColor = avatarColor;
 
       const updated = await store.updateUser(currentUser.id, patch);
-      broadcastAll({ type: "user_updated", user: toPublicUser(updated, false) });
+      const audience = await getRelatedAudience(currentUser.id);
+      broadcastUsers(audience, { type: "user_updated", user: toPublicUser(updated, false) });
       return sendJson(res, 200, { user: toPublicUser(updated, true) });
+    }
+
+    // ================= CONTACTS (WHATSAPP-STYLE PRIVATE CONTACT LIST) =================
+    if (pathname === "/api/contacts" && method === "POST") {
+      const body = await readJsonBody(req);
+      const targetUsername = String(body.username || "").trim().toLowerCase().replace(/^@+/, "");
+      if (!targetUsername) {
+        return sendJson(res, 400, { error: "Lütfen bir kullanıcı adı girin." });
+      }
+      const target = await store.findUserByUsername(targetUsername);
+      if (!target || target.banned) {
+        return sendJson(res, 404, { error: "Bu kullanıcı adına sahip bir hesap bulunamadı." });
+      }
+      if (target.id === currentUser.id) {
+        return sendJson(res, 400, { error: "Kendinizi kişi olarak ekleyemezsiniz." });
+      }
+      const nextContacts = Array.from(new Set([...(currentUser.contactIds || []), target.id]));
+      await store.updateUser(currentUser.id, { contactIds: nextContacts });
+      return sendJson(res, 200, { user: toPublicUser(target, false), contactIds: nextContacts });
+    }
+
+    if (pathname.startsWith("/api/contacts/") && method === "DELETE") {
+      const targetId = decodeURIComponent(pathname.slice("/api/contacts/".length));
+      const nextContacts = (currentUser.contactIds || []).filter((id) => id !== targetId);
+      await store.updateUser(currentUser.id, { contactIds: nextContacts });
+      return sendJson(res, 200, { ok: true, contactIds: nextContacts });
     }
 
     // ================= ACCOUNT PANEL ENDPOINTS (OWNER ONLY) =================
@@ -1144,12 +1225,14 @@ const server = http.createServer(async (req, res) => {
           role,
           banned: false,
           blockedUserIds: [],
+          contactIds: [],
           createdAt: now,
           lastSeen: now
         };
         await store.createUser(created);
         const pub = toPublicUser(created, false);
-        broadcastAll({ type: "user_registered", user: pub });
+        const adminIds = await getAdminUserIds();
+        broadcastUsers(adminIds, { type: "user_registered", user: pub });
         return sendJson(res, 201, { user: pub });
       }
 
@@ -1191,8 +1274,15 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/api/users" && method === "GET") {
-      const users = (await store.listUsers()).map((u) => toPublicUser(u, u.id === currentUser.id));
-      return sendJson(res, 200, { users, onlineUserIds: getOnlineUserIds() });
+      const [allUsers, visibleIds] = await Promise.all([
+        store.listUsers(),
+        getVisibleUserIds(currentUser)
+      ]);
+      const users = allUsers
+        .filter((u) => visibleIds.has(u.id))
+        .map((u) => toPublicUser(u, u.id === currentUser.id));
+      const onlineUserIds = getOnlineUserIds().filter((id) => visibleIds.has(id));
+      return sendJson(res, 200, { users, onlineUserIds });
     }
 
     if (pathname === "/api/conversations" && method === "GET") {
@@ -1271,15 +1361,17 @@ wss.on("connection", async (ws, user) => {
   }
 
   if (ws.readyState === WebSocket.OPEN) {
+    const vis = await getVisibleUserIds(user);
     ws.send(JSON.stringify({
       type: "connected",
       userId: user.id,
-      onlineUserIds: getOnlineUserIds()
+      onlineUserIds: getOnlineUserIds().filter((id) => vis.has(id))
     }));
   }
 
   if (!wasOnline) {
-    broadcastAll({ type: "presence", userId: user.id, online: true, lastSeen: now });
+    const audience = await getRelatedAudience(user.id);
+    broadcastUsers(audience, { type: "presence", userId: user.id, online: true, lastSeen: now });
   }
 
   ws.on("message", async (raw) => {
@@ -1381,8 +1473,9 @@ wss.on("connection", async (ws, user) => {
       const lastSeen = Date.now();
       try {
         await store.updateUser(user.id, { lastSeen });
+        const audience = await getRelatedAudience(user.id);
+        broadcastUsers(audience, { type: "presence", userId: user.id, online: false, lastSeen });
       } catch (_) {}
-      broadcastAll({ type: "presence", userId: user.id, online: false, lastSeen });
     }
   });
 });

@@ -80,11 +80,13 @@
     iconSun: $("icon-sun"),
     iconMoon: $("icon-moon"),
     btnLogout: $("btn-logout"),
+    panelNav: $("panel-nav"),
     navChat: $("nav-chat"),
     navAccount: $("nav-account"),
     navAdmin: $("nav-admin"),
     connBanner: $("conn-banner"),
     sidebarSearch: $("sidebar-search-input"),
+    btnOpenAddContact: $("btn-open-add-contact"),
     stabChats: $("stab-chats"),
     stabPeople: $("stab-people"),
     badgeTotalUnread: $("badge-total-unread"),
@@ -94,9 +96,20 @@
     chatEmpty: $("chat-empty"),
     chatStage: $("chat-stage"),
     chatActive: $("chat-active"),
-    btnStartGeneral: $("btn-start-general"),
+    emptyMyHandle: $("empty-my-handle"),
+    btnCopyMyHandle: $("btn-copy-my-handle"),
+    btnEmptyAddContact: $("btn-empty-add-contact"),
     btnEmptyAccount: $("btn-empty-account"),
     btnEmptyPeople: $("btn-empty-people"),
+
+    addContactModal: $("add-contact-modal"),
+    btnCloseAddContact: $("btn-close-add-contact"),
+    btnCancelAddContact: $("btn-cancel-add-contact"),
+    addContactForm: $("add-contact-form"),
+    addContactUsername: $("add-contact-username"),
+    addContactError: $("add-contact-error"),
+    modalMyHandle: $("modal-my-handle"),
+    btnModalCopyHandle: $("btn-modal-copy-handle"),
     btnMobileBack: $("btn-mobile-back"),
     chatAvatar: $("chat-avatar"),
     chatTitle: $("chat-title"),
@@ -360,6 +373,20 @@
     return !!(state.me && Array.isArray(state.me.blockedUserIds) && state.me.blockedUserIds.includes(userId));
   }
 
+  function isContact(userId) {
+    return !!(state.me && Array.isArray(state.me.contactIds) && state.me.contactIds.includes(userId));
+  }
+
+  function copyMyHandle() {
+    if (!state.me) return;
+    const handle = "@" + state.me.username;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(handle).then(() => showToast("Kullanıcı adın kopyalandı: " + handle, "success")).catch(() => showToast(handle));
+    } else {
+      showToast("Kullanıcı adın: " + handle);
+    }
+  }
+
   // ================= API CLIENT =================
   async function api(path, options) {
     const opts = Object.assign({ method: "GET", headers: {} }, options || {});
@@ -601,15 +628,20 @@
         if (state.activeView === "admin") loadAdminPanel();
         break;
       }
-      case "user_registered":
+      case "user_registered": {
+        if (state.activeView === "admin") loadAdminPanel();
+        break;
+      }
       case "user_updated": {
         if (evt.user) {
-          const prev = state.users.get(evt.user.id);
-          const merged = Object.assign({}, prev || {}, evt.user);
-          state.users.set(evt.user.id, merged);
+          if (state.users.has(evt.user.id)) {
+            const prev = state.users.get(evt.user.id);
+            state.users.set(evt.user.id, Object.assign({}, prev, evt.user));
+          }
           if (state.me && evt.user.id === state.me.id) {
             const keepBlocked = state.me.blockedUserIds || [];
-            state.me = Object.assign({}, state.me, evt.user, { blockedUserIds: keepBlocked });
+            const keepContacts = state.me.contactIds || [];
+            state.me = Object.assign({}, state.me, evt.user, { blockedUserIds: keepBlocked, contactIds: keepContacts });
             renderMeHeader();
           }
           renderSidebar();
@@ -645,6 +677,12 @@
         const msg = evt.message;
         if (!msg) return;
         const convId = msg.conversationId;
+
+        if (evt.senderUser && evt.senderUser.id) {
+          const prev = state.users.get(evt.senderUser.id) || {};
+          state.users.set(evt.senderUser.id, Object.assign({}, prev, evt.senderUser));
+          if (evt.senderUser.online) state.onlineIds.add(evt.senderUser.id);
+        }
 
         if (state.messages.has(convId)) {
           const list = state.messages.get(convId);
@@ -749,12 +787,15 @@
   // ================= SIDEBAR & CHAT RENDERING =================
   function renderMeHeader() {
     if (!state.me) return;
-    els.meAvatar.style.background = state.me.avatarColor || "#6366f1";
+    els.meAvatar.style.background = state.me.avatarColor || "#00a884";
     els.meAvatar.innerHTML = `${escapeHtml(getInitials(state.me.displayName))}<span class="status-dot online"></span>`;
     els.meName.textContent = state.me.displayName;
     els.meHandle.textContent = "@" + state.me.username;
+    els.emptyMyHandle.textContent = "@" + state.me.username;
+    els.modalMyHandle.textContent = "@" + state.me.username;
     const isAdmin = state.me.role === "admin";
     els.meRoleBadge.classList.toggle("hidden", !isAdmin);
+    els.panelNav.classList.toggle("hidden", !isAdmin);
     els.navAccount.classList.toggle("hidden", !isAdmin);
     els.navAdmin.classList.toggle("hidden", !isAdmin);
     els.btnEmptyAccount.classList.toggle("hidden", !isAdmin);
@@ -786,14 +827,15 @@
 
   function renderSidebar() {
     const query = state.sidebarQuery.trim().toLowerCase();
-    const otherUsers = Array.from(state.users.values()).filter((u) => (!state.me || u.id !== state.me.id) && !u.banned);
-    const onlineOthersCount = otherUsers.filter((u) => state.onlineIds.has(u.id)).length;
-    els.badgeOnlineCount.textContent = String(onlineOthersCount);
+    const visibleOthers = Array.from(state.users.values()).filter((u) => (!state.me || u.id !== state.me.id) && !u.banned);
+    const savedContacts = visibleOthers.filter((u) => isContact(u.id));
+    const onlineContactsCount = savedContacts.filter((u) => state.onlineIds.has(u.id)).length;
+    els.badgeOnlineCount.textContent = String(onlineContactsCount);
 
     els.sidebarList.innerHTML = "";
 
     if (state.sidebarTab === "people") {
-      const filtered = otherUsers
+      const filtered = savedContacts
         .filter((u) => !query || u.displayName.toLowerCase().includes(query) || u.username.toLowerCase().includes(query))
         .sort((a, b) => {
           const ao = state.onlineIds.has(a.id) ? 1 : 0;
@@ -806,7 +848,7 @@
         els.sidebarList.innerHTML = `<div class="list-empty">${
           query
             ? "Aramanızla eşleşen kişi bulunamadı."
-            : "Henüz başka kayıtlı kullanıcı yok. Üstteki kişi+ simgesiyle yeni sekmede ikinci bir hesap açabilirsiniz!"
+            : "Henüz kişi eklemedin. Arama kutusunun yanındaki yeşil <strong>+</strong> butonundan arkadaşının @kullanıcıadını ekleyerek sohbete başla!"
         }</div>`;
         return;
       }
@@ -818,7 +860,7 @@
         btn.type = "button";
         btn.className = "conv-item" + (state.activeView === "chat" && state.activeConvId === convId ? " active" : "");
         btn.innerHTML = `
-          <div class="avatar" style="background:${escapeHtml(u.avatarColor || "#6366f1")}">
+          <div class="avatar" style="background:${escapeHtml(u.avatarColor || "#00a884")}">
             ${escapeHtml(getInitials(u.displayName))}
             <span class="status-dot ${online ? "online" : ""}"></span>
           </div>
@@ -829,7 +871,6 @@
             </div>
             <div class="conv-bottom">
               <span class="conv-preview">${escapeHtml(u.bio || ("@" + u.username))}</span>
-              ${u.role === "admin" ? `<span class="role-badge admin">Admin</span>` : ""}
             </div>
           </div>
         `;
@@ -839,49 +880,14 @@
       return;
     }
 
-    // "chats" tab
-    const genSummary = state.conversations.get("general") || { lastMessage: null, unreadCount: 0 };
-    const genTyping = state.typing.get("general");
-    if (!query || "genel sohbet".includes(query)) {
-      const label = document.createElement("div");
-      label.className = "list-section-label";
-      label.textContent = "Kanallar";
-      els.sidebarList.appendChild(label);
-
-      const genBtn = document.createElement("button");
-      genBtn.type = "button";
-      genBtn.className = "conv-item" + (state.activeView === "chat" && state.activeConvId === "general" ? " active" : "");
-      const isTypingGen = genTyping && genTyping.size > 0;
-      genBtn.innerHTML = `
-        <div class="avatar" style="background:linear-gradient(135deg,#6366f1,#8b5cf6)">#</div>
-        <div class="conv-body">
-          <div class="conv-top">
-            <span class="conv-name">Genel Sohbet</span>
-            <span class="conv-time">${genSummary.lastMessage ? formatRelativeListTime(genSummary.lastMessage.createdAt) : ""}</span>
-          </div>
-          <div class="conv-bottom">
-            <span class="conv-preview ${isTypingGen ? "typing" : ""}">
-              ${isTypingGen ? "Birisi yazıyor..." : escapeHtml(getMessagePreviewText(genSummary.lastMessage))}
-            </span>
-            ${genSummary.unreadCount > 0 ? `<span class="pill-badge">${genSummary.unreadCount}</span>` : ""}
-          </div>
-        </div>
-      `;
-      genBtn.addEventListener("click", () => openConversation("general"));
-      els.sidebarList.appendChild(genBtn);
-    }
-
-    const dmLabel = document.createElement("div");
-    dmLabel.className = "list-section-label";
-    dmLabel.textContent = "Özel Mesajlar (DM)";
-    els.sidebarList.appendChild(dmLabel);
-
-    const dmEntries = otherUsers
+    // "chats" tab — ONLY user's own added contacts and private DM conversations
+    const dmEntries = visibleOthers
       .map((u) => {
         const convId = makeDmId(state.me.id, u.id);
         const summary = state.conversations.get(convId) || { lastMessage: null, unreadCount: 0 };
         return { user: u, convId, summary };
       })
+      .filter((e) => isContact(e.user.id) || !!e.summary.lastMessage)
       .filter((e) => !query || e.user.displayName.toLowerCase().includes(query) || e.user.username.toLowerCase().includes(query))
       .sort((a, b) => {
         const at = a.summary.lastMessage ? a.summary.lastMessage.createdAt : 0;
@@ -896,9 +902,9 @@
     if (dmEntries.length === 0) {
       const empty = document.createElement("div");
       empty.className = "list-empty";
-      empty.textContent = query
-        ? "Eşleşen kişi bulunamadı."
-        : "Henüz başka kullanıcı yok. Üstteki kişi+ butonundan yeni sekmede ikinci bir hesap açıp DM test edebilirsin.";
+      empty.innerHTML = query
+        ? "Eşleşen sohbet bulunamadı."
+        : "Henüz sohbetin yok.<br/>Yukarıdaki yeşil <strong>+ kişi ekle</strong> düğmesine tıklayıp arkadaşının <strong>@kullanıcıadını</strong> ekle!";
       els.sidebarList.appendChild(empty);
       return;
     }
@@ -911,7 +917,7 @@
       btn.type = "button";
       btn.className = "conv-item" + (state.activeView === "chat" && state.activeConvId === convId ? " active" : "");
       btn.innerHTML = `
-        <div class="avatar" style="background:${escapeHtml(u.avatarColor || "#6366f1")}">
+        <div class="avatar" style="background:${escapeHtml(u.avatarColor || "#00a884")}">
           ${escapeHtml(getInitials(u.displayName))}
           <span class="status-dot ${online ? "online" : ""}"></span>
         </div>
@@ -972,23 +978,13 @@
     const convId = state.activeConvId;
     if (!convId) return;
 
-    if (convId === "general") {
-      els.dmCallActions.classList.add("hidden");
-      els.chatAvatar.style.background = "linear-gradient(135deg,#00a884,#008069)";
-      els.chatAvatar.innerHTML = "#";
-      els.chatTitle.textContent = "Genel Sohbet";
-      els.chatSubtitle.textContent = `${state.users.size} üye • ${state.onlineIds.size} çevrimiçi`;
-      els.chatSubtitle.classList.remove("online");
-      return;
-    }
-
     const otherId = getOtherUserId(convId);
     const other = state.users.get(otherId);
     if (!other) return;
 
     els.dmCallActions.classList.remove("hidden");
     const online = state.onlineIds.has(other.id);
-    els.chatAvatar.style.background = other.avatarColor || "#6366f1";
+    els.chatAvatar.style.background = other.avatarColor || "#00a884";
     els.chatAvatar.innerHTML = `${escapeHtml(getInitials(other.displayName))}<span class="status-dot ${online ? "online" : ""}"></span>`;
     els.chatTitle.textContent = other.displayName;
     els.chatSubtitle.textContent = online
@@ -1276,6 +1272,31 @@
       });
 
       actions.appendChild(searchBtn);
+
+      const saved = isContact(other.id);
+      const contactBtn = document.createElement("button");
+      contactBtn.type = "button";
+      contactBtn.className = saved ? "btn-secondary" : "btn-primary";
+      contactBtn.textContent = saved ? "Kişilerimden Çıkar" : "+ Kişilerime Ekle";
+      contactBtn.addEventListener("click", async () => {
+        try {
+          if (saved) {
+            const res = await api(`/api/contacts/${encodeURIComponent(other.id)}`, { method: "DELETE" });
+            state.me.contactIds = res.contactIds || [];
+            showToast(`${other.displayName} kişilerinden çıkarıldı.`);
+          } else {
+            const res = await api("/api/contacts", { method: "POST", body: { username: other.username } });
+            state.me.contactIds = res.contactIds || [];
+            showToast(`${other.displayName} kişilerine eklendi!`, "success");
+          }
+          renderSidebar();
+          renderInfoPanel();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+      actions.appendChild(contactBtn);
+
       if (state.me && state.me.role === "admin") {
         const blockBtn = document.createElement("button");
         blockBtn.type = "button";
@@ -1442,7 +1463,7 @@
       els.admStatOnline.textContent = String(st.onlineUsers || 0);
       els.admStatBanned.textContent = String(st.bannedUsers || 0);
       els.admStatMessages.textContent = String(st.totalMessages || 0);
-      els.admStatMsgSub.textContent = `${st.dmMessages || 0} DM • ${st.generalMessages || 0} Genel`;
+      els.admStatMsgSub.textContent = "Özel sohbet mesajları";
       state.adminUsers = data.users || [];
       renderAdminTable();
     } catch (err) {
@@ -1504,7 +1525,11 @@
           dmBtn.type = "button";
           dmBtn.className = "btn-secondary btn-sm";
           dmBtn.textContent = "DM";
-          dmBtn.addEventListener("click", () => openConversation(makeDmId(state.me.id, u.id)));
+          dmBtn.addEventListener("click", () => {
+            state.users.set(u.id, u);
+            if (u.online) state.onlineIds.add(u.id);
+            openConversation(makeDmId(state.me.id, u.id));
+          });
           actionsWrap.appendChild(dmBtn);
         }
 
@@ -2371,7 +2396,48 @@
       renderSidebar();
     });
 
-    els.btnStartGeneral.addEventListener("click", () => openConversation("general"));
+    const openAddContactModal = () => {
+      els.addContactUsername.value = "";
+      els.addContactError.classList.add("hidden");
+      els.addContactError.textContent = "";
+      els.addContactModal.classList.remove("hidden");
+      setTimeout(() => els.addContactUsername.focus(), 50);
+    };
+    const closeAddContactModal = () => els.addContactModal.classList.add("hidden");
+
+    els.btnOpenAddContact.addEventListener("click", openAddContactModal);
+    els.btnEmptyAddContact.addEventListener("click", openAddContactModal);
+    els.btnCloseAddContact.addEventListener("click", closeAddContactModal);
+    els.btnCancelAddContact.addEventListener("click", closeAddContactModal);
+    els.addContactModal.addEventListener("click", (e) => { if (e.target === els.addContactModal) closeAddContactModal(); });
+    els.btnCopyMyHandle.addEventListener("click", copyMyHandle);
+    els.btnModalCopyHandle.addEventListener("click", copyMyHandle);
+
+    els.addContactForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      els.addContactError.classList.add("hidden");
+      const raw = els.addContactUsername.value.trim().replace(/^@+/, "");
+      if (!raw) return;
+      try {
+        const res = await api("/api/contacts", {
+          method: "POST",
+          body: { username: raw }
+        });
+        if (res.user) {
+          state.users.set(res.user.id, res.user);
+          if (res.user.online) state.onlineIds.add(res.user.id);
+        }
+        if (state.me) state.me.contactIds = res.contactIds || [];
+        closeAddContactModal();
+        showToast(`${res.user.displayName} kişilerine eklendi!`, "success");
+        renderSidebar();
+        openConversation(makeDmId(state.me.id, res.user.id));
+      } catch (err) {
+        els.addContactError.textContent = err.message;
+        els.addContactError.classList.remove("hidden");
+      }
+    });
+
     els.btnEmptyPeople.addEventListener("click", () => els.stabPeople.click());
     els.btnMobileBack.addEventListener("click", () => els.appView.classList.remove("mobile-main-open"));
 

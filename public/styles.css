@@ -315,6 +315,7 @@ html[data-theme="light"] .form-error { color: #b91c1c; }
 
 .btn-link { background: none; border: none; cursor: pointer; font-size: 13px; font-weight: 600; }
 .btn-link.danger { color: var(--danger); }
+.btn-link.accent { color: var(--accent); }
 
 .role-badge {
   display: inline-flex;
@@ -509,15 +510,71 @@ html[data-theme="light"] .role-badge.admin { color: #b45309; }
   50% { opacity: 0.4; transform: scale(0.8); }
 }
 
-.sidebar-search {
+.sidebar-search-row {
   display: flex;
   align-items: center;
   gap: 8px;
   margin: 10px 12px 8px;
+}
+
+.sidebar-search {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 0 12px;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 11px;
+}
+
+.add-contact-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  border: none;
+  background: var(--accent);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, transform 0.12s;
+}
+.add-contact-btn svg { width: 18px; height: 18px; }
+.add-contact-btn:hover { background: var(--accent-hover); transform: scale(1.04); }
+
+.my-handle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  padding: 7px 14px;
+  border-radius: 99px;
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+.my-handle-pill strong { color: var(--text); }
+
+.my-handle-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.my-handle-box strong {
+  display: block;
+  color: var(--accent);
+  font-size: 14px;
+  margin-top: 2px;
 }
 .sidebar-search svg { width: 16px; height: 16px; color: var(--text-dim); flex-shrink: 0; }
 .sidebar-search input {
