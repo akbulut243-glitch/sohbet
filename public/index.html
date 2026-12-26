@@ -24,7 +24,7 @@
         </div>
         <div>
           <h1>Sohbet</h1>
-          <p>Anlık özel mesajlaşma ve sohbet odaları</p>
+          <p>Anlık özel mesajlaşma, kullanıcı &amp; yönetim paneli</p>
         </div>
       </div>
 
@@ -91,10 +91,13 @@
     <!-- Sidebar -->
     <aside id="sidebar" class="sidebar">
       <div class="sidebar-header">
-        <button id="btn-open-profile" class="me-pill" type="button" title="Profili düzenle">
+        <button id="btn-open-profile" class="me-pill" type="button" title="Kullanıcı Panelini aç">
           <div id="me-avatar" class="avatar"></div>
           <div class="me-meta">
-            <div id="me-name" class="me-name"></div>
+            <div class="me-name-row">
+              <span id="me-name" class="me-name"></span>
+              <span id="me-role-badge" class="role-badge admin hidden">Admin</span>
+            </div>
             <div id="me-handle" class="me-handle"></div>
           </div>
         </button>
@@ -146,6 +149,29 @@
         </div>
       </div>
 
+      <!-- Primary Panel Navigation -->
+      <nav class="panel-nav" aria-label="Ana menü">
+        <button id="nav-chat" class="pnav-btn active" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+          </svg>
+          <span>Sohbet</span>
+        </button>
+        <button id="nav-account" class="pnav-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+          <span>Kullanıcı Paneli</span>
+        </button>
+        <button id="nav-admin" class="pnav-btn admin-btn hidden" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          </svg>
+          <span>Yönetim</span>
+        </button>
+      </nav>
+
       <div id="conn-banner" class="conn-banner hidden">
         <span class="pulse-dot"></span> Bağlantı yeniden kuruluyor...
       </div>
@@ -170,7 +196,7 @@
       <div id="sidebar-list" class="sidebar-list"></div>
     </aside>
 
-    <!-- Chat Area -->
+    <!-- Main Workspace (Chat / Account Panel / Admin Panel) -->
     <main class="chat-pane">
       <!-- Empty Welcome State -->
       <div id="chat-empty" class="chat-empty">
@@ -180,116 +206,383 @@
           </svg>
         </div>
         <h2>Sohbete Hoş Geldin!</h2>
-        <p>Soldaki listeden bir kişi seçerek özel mesaj (DM) gönderebilir veya Genel Sohbet odasına katılabilirsin.</p>
+        <p>Soldaki listeden bir kişi seçerek özel mesaj (DM) gönderebilir, Genel Sohbet odasına katılabilir veya üst menüden Kullanıcı / Yönetim Panelini açabilirsin.</p>
         <div class="empty-actions">
           <button id="btn-start-general" class="btn-primary" type="button">Genel Sohbeti Aç</button>
+          <button id="btn-empty-account" class="btn-secondary" type="button">Kullanıcı Panelini Aç</button>
           <button id="btn-empty-people" class="btn-secondary" type="button">Kişileri Gör</button>
         </div>
       </div>
 
-      <!-- Active Chat Panel -->
-      <div id="chat-active" class="chat-active hidden">
-        <header class="chat-header">
-          <div class="chat-header-left">
-            <button id="btn-mobile-back" class="icon-btn mobile-only" type="button" title="Geri">
+      <!-- Active Chat + Right Info Panel Wrapper -->
+      <div id="chat-stage" class="chat-stage hidden">
+        <div id="chat-active" class="chat-active">
+          <header class="chat-header">
+            <div class="chat-header-left">
+              <button id="btn-mobile-back" class="icon-btn mobile-only" type="button" title="Geri">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="15 18 9 12 15 6"></polyline>
+                </svg>
+              </button>
+              <div id="chat-avatar" class="avatar"></div>
+              <div class="chat-title-wrap">
+                <div id="chat-title" class="chat-title"></div>
+                <div id="chat-subtitle" class="chat-subtitle"></div>
+              </div>
+            </div>
+
+            <div class="chat-header-right">
+              <div id="msg-search-wrap" class="msg-search-wrap hidden">
+                <input id="msg-search-input" type="search" placeholder="Mesajlarda ara..." />
+                <button id="btn-msg-search-close" class="icon-btn small" type="button" title="Kapat">&times;</button>
+              </div>
+              <button id="btn-msg-search" class="icon-btn" type="button" title="Mesajlarda ara">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="11" cy="11" r="8"></circle>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+              </button>
+              <button id="btn-toggle-info" class="icon-btn active-toggle" type="button" title="Kişi / Oda Bilgi Panelini aç/kapa">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <line x1="12" y1="16" x2="12" y2="12"></line>
+                  <line x1="12" y1="8" x2="12.01" y2="8"></line>
+                </svg>
+              </button>
+            </div>
+          </header>
+
+          <div id="messages-container" class="messages-container">
+            <div id="messages-list" class="messages-list"></div>
+            <div id="typing-bar" class="typing-bar hidden">
+              <span class="typing-dots"><i></i><i></i><i></i></span>
+              <span id="typing-text"></span>
+            </div>
+          </div>
+
+          <!-- Pending Image Preview -->
+          <div id="image-preview-bar" class="image-preview-bar hidden">
+            <img id="image-preview-thumb" alt="Görsel önizleme" />
+            <div class="image-preview-info">
+              <span id="image-preview-name">Görsel eklendi</span>
+              <button id="btn-remove-image" class="btn-link danger" type="button">Kaldır</button>
+            </div>
+          </div>
+
+          <!-- Emoji Popover -->
+          <div id="emoji-popover" class="emoji-popover hidden" role="dialog" aria-label="Emoji seçici"></div>
+
+          <!-- Composer -->
+          <form id="composer-form" class="composer">
+            <input id="file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" class="hidden" />
+            <button id="btn-attach" class="icon-btn" type="button" title="Görsel ekle">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                <polyline points="21 15 16 10 5 21"></polyline>
+              </svg>
+            </button>
+            <button id="btn-emoji" class="icon-btn" type="button" title="Emoji ekle">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"></circle>
+                <path d="M8 14s1.5 2 4 2 4-2 4-2"></path>
+                <line x1="9" y1="9" x2="9.01" y2="9"></line>
+                <line x1="15" y1="9" x2="15.01" y2="9"></line>
+              </svg>
+            </button>
+            <textarea id="message-input" rows="1" placeholder="Bir mesaj yazın... (Enter: gönder, Shift+Enter: yeni satır)"></textarea>
+            <button id="btn-send" class="send-btn" type="submit" title="Gönder">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="22" y1="2" x2="11" y2="13"></line>
+                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+              </svg>
+            </button>
+          </form>
+        </div>
+
+        <!-- Right Info Panel (Profile Card / Channel Members / Shared Media) -->
+        <aside id="info-panel" class="info-panel">
+          <div class="info-panel-header">
+            <h3 id="info-panel-title">Bilgiler</h3>
+            <button id="btn-close-info" class="icon-btn small" type="button" title="Kapat">&times;</button>
+          </div>
+          <div id="info-panel-body" class="info-panel-body"></div>
+        </aside>
+      </div>
+
+      <!-- ================= KULLANICI PANELI (ACCOUNT DASHBOARD) ================= -->
+      <section id="account-panel" class="dashboard-view hidden">
+        <header class="dashboard-header">
+          <div class="dash-head-left">
+            <button id="btn-account-mobile-back" class="icon-btn mobile-only" type="button" title="Geri">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polyline points="15 18 9 12 15 6"></polyline>
               </svg>
             </button>
-            <div id="chat-avatar" class="avatar"></div>
-            <div class="chat-title-wrap">
-              <div id="chat-title" class="chat-title"></div>
-              <div id="chat-subtitle" class="chat-subtitle"></div>
+            <div>
+              <h2>Kullanıcı Paneli</h2>
+              <p>Profil, şifre güvenliği, aktif oturumlar, engellenen kişiler ve uygulama tercihlerin</p>
+            </div>
+          </div>
+          <button id="btn-account-back-chat" class="btn-secondary" type="button">Sohbete Dön</button>
+        </header>
+
+        <div class="dashboard-body">
+          <!-- Account Stats -->
+          <div class="stats-grid">
+            <div class="stat-card">
+              <span class="stat-label">Gönderilen Mesaj</span>
+              <strong id="acc-stat-sent" class="stat-val">0</strong>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Alınan Özel Mesaj</span>
+              <strong id="acc-stat-recv" class="stat-val">0</strong>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Aktif DM Sohbeti</span>
+              <strong id="acc-stat-dms" class="stat-val">0</strong>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Açık Oturumlar</span>
+              <strong id="acc-stat-sessions" class="stat-val">1</strong>
             </div>
           </div>
 
-          <div class="chat-header-right">
-            <div id="msg-search-wrap" class="msg-search-wrap hidden">
-              <input id="msg-search-input" type="search" placeholder="Mesajlarda ara..." />
-              <button id="btn-msg-search-close" class="icon-btn small" type="button" title="Kapat">&times;</button>
+          <!-- Account Tabs -->
+          <div class="dash-tabs" role="tablist">
+            <button class="dtab active" data-acctab="profile" type="button">Profil &amp; Tercihler</button>
+            <button class="dtab" data-acctab="security" type="button">Şifre &amp; Güvenlik</button>
+            <button class="dtab" data-acctab="sessions" type="button">Aktif Oturumlar</button>
+            <button class="dtab" data-acctab="blocked" type="button">Engellenenler</button>
+          </div>
+
+          <!-- Tab 1: Profile & Preferences -->
+          <div id="acctab-profile" class="dash-section">
+            <div class="dash-grid-2">
+              <div class="panel-card">
+                <h3>Profil Bilgileri</h3>
+                <div class="profile-preview-row">
+                  <div id="acc-preview-avatar" class="avatar large"></div>
+                  <div>
+                    <div id="acc-preview-name" class="preview-title"></div>
+                    <div id="acc-preview-meta" class="preview-sub"></div>
+                  </div>
+                </div>
+                <form id="account-profile-form" class="panel-form">
+                  <div class="field">
+                    <label for="acc-displayname">Görünen Ad</label>
+                    <input id="acc-displayname" type="text" maxlength="40" required />
+                  </div>
+                  <div class="field">
+                    <label for="acc-bio">Durum / Hakkında</label>
+                    <input id="acc-bio" type="text" maxlength="120" placeholder="Örn: Müsaitim, yazabilirsin!" />
+                  </div>
+                  <div class="field">
+                    <label>Avatar Rengi</label>
+                    <div id="acc-colors" class="color-swatches"></div>
+                  </div>
+                  <div>
+                    <button class="btn-primary" type="submit">Değişiklikleri Kaydet</button>
+                  </div>
+                </form>
+              </div>
+
+              <div class="panel-card">
+                <h3>Uygulama Tercihleri</h3>
+                <div class="pref-row">
+                  <div>
+                    <strong>Görünüm Teması</strong>
+                    <p>Koyu veya açık arayüz temasını seç</p>
+                  </div>
+                  <button id="acc-btn-theme" class="btn-secondary" type="button">Tema Değiştir</button>
+                </div>
+                <div class="pref-row">
+                  <div>
+                    <strong>Sesli Bildirimler</strong>
+                    <p>Yeni mesaj geldiğinde kısa ses çal</p>
+                  </div>
+                  <button id="acc-btn-sound" class="btn-secondary" type="button">Aç / Kapa</button>
+                </div>
+                <div class="pref-row">
+                  <div>
+                    <strong>İkinci Hesapla Test</strong>
+                    <p>Bağımsız yeni bir tarayıcı sekmesi aç</p>
+                  </div>
+                  <button id="acc-btn-second" class="btn-secondary" type="button">Yeni Sekme Aç</button>
+                </div>
+                <div class="pref-row">
+                  <div>
+                    <strong>Üyelik Bilgisi</strong>
+                    <p id="acc-joined-text">—</p>
+                  </div>
+                  <span id="acc-role-pill" class="role-badge">Üye</span>
+                </div>
+              </div>
             </div>
-            <button id="btn-msg-search" class="icon-btn" type="button" title="Mesajlarda ara">
+          </div>
+
+          <!-- Tab 2: Security & Password -->
+          <div id="acctab-security" class="dash-section hidden">
+            <div class="panel-card narrow">
+              <h3>Şifre Değiştir</h3>
+              <p class="card-desc">Hesabının güvenliği için şifreni buradan güncelleyebilirsin.</p>
+              <form id="account-password-form" class="panel-form">
+                <div class="field">
+                  <label for="pwd-current">Mevcut Şifre</label>
+                  <input id="pwd-current" type="password" required />
+                </div>
+                <div class="field">
+                  <label for="pwd-new">Yeni Şifre</label>
+                  <input id="pwd-new" type="password" minlength="4" placeholder="En az 4 karakter" required />
+                </div>
+                <div class="field">
+                  <label for="pwd-confirm">Yeni Şifre (Tekrar)</label>
+                  <input id="pwd-confirm" type="password" minlength="4" required />
+                </div>
+                <div>
+                  <button class="btn-primary" type="submit">Şifreyi Güncelle</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <!-- Tab 3: Active Sessions -->
+          <div id="acctab-sessions" class="dash-section hidden">
+            <div class="panel-card">
+              <div class="card-head-row">
+                <div>
+                  <h3>Aktif Oturumlar</h3>
+                  <p class="card-desc">Hesabına giriş yapılmış cihaz ve tarayıcılar.</p>
+                </div>
+                <button id="btn-revoke-other-sessions" class="btn-danger-outline" type="button">Diğer Oturumları Kapat</button>
+              </div>
+              <div id="sessions-list" class="item-list"></div>
+            </div>
+          </div>
+
+          <!-- Tab 4: Blocked Users -->
+          <div id="acctab-blocked" class="dash-section hidden">
+            <div class="panel-card">
+              <h3>Engellenen Kullanıcılar</h3>
+              <p class="card-desc">Engellediğin kişiler sana özel mesaj (DM) gönderemez.</p>
+              <div id="blocked-list" class="item-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= YÖNETİM PANELİ (ADMIN DASHBOARD) ================= -->
+      <section id="admin-panel" class="dashboard-view hidden">
+        <header class="dashboard-header">
+          <div class="dash-head-left">
+            <button id="btn-admin-mobile-back" class="icon-btn mobile-only" type="button" title="Geri">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="11" cy="11" r="8"></circle>
-                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                <polyline points="15 18 9 12 15 6"></polyline>
               </svg>
             </button>
+            <div>
+              <h2>Yönetim Paneli (Admin)</h2>
+              <p>Kayıtlı kullanıcıları yönet, yeni hesap ekle, rol ata veya hesapları askıya al</p>
+            </div>
+          </div>
+          <div class="dash-head-actions">
+            <button id="btn-admin-add-user" class="btn-primary" type="button">+ Yeni Kullanıcı Ekle</button>
+            <button id="btn-admin-refresh" class="btn-secondary" type="button">Yenile</button>
+            <button id="btn-admin-back-chat" class="btn-secondary" type="button">Sohbete Dön</button>
           </div>
         </header>
 
-        <div id="messages-container" class="messages-container">
-          <div id="messages-list" class="messages-list"></div>
-          <div id="typing-bar" class="typing-bar hidden">
-            <span class="typing-dots"><i></i><i></i><i></i></span>
-            <span id="typing-text"></span>
+        <div class="dashboard-body">
+          <!-- Admin Stats -->
+          <div class="stats-grid">
+            <div class="stat-card">
+              <span class="stat-label">Toplam Kullanıcı</span>
+              <strong id="adm-stat-users" class="stat-val">0</strong>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Çevrimiçi</span>
+              <strong id="adm-stat-online" class="stat-val online-text">0</strong>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Yasaklı Hesap</span>
+              <strong id="adm-stat-banned" class="stat-val danger-text">0</strong>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Toplam Mesaj</span>
+              <strong id="adm-stat-messages" class="stat-val">0</strong>
+              <small id="adm-stat-msg-sub" class="stat-sub">0 DM • 0 Genel</small>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="admin-toolbar">
+              <input id="admin-search-input" class="search-field" type="search" placeholder="Kullanıcı adı veya isim ara..." />
+              <div class="filter-pills">
+                <button class="fpill active" data-admfilter="all" type="button">Tümü</button>
+                <button class="fpill" data-admfilter="online" type="button">Çevrimiçi</button>
+                <button class="fpill" data-admfilter="admin" type="button">Adminler</button>
+                <button class="fpill" data-admfilter="banned" type="button">Yasaklılar</button>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th>Kullanıcı</th>
+                    <th>Rol</th>
+                    <th>Durum</th>
+                    <th>Mesaj</th>
+                    <th>Kayıt Tarihi</th>
+                    <th class="text-right">İşlemler</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-users-tbody"></tbody>
+              </table>
+            </div>
           </div>
         </div>
-
-        <!-- Pending Image Preview -->
-        <div id="image-preview-bar" class="image-preview-bar hidden">
-          <img id="image-preview-thumb" alt="Görsel önizleme" />
-          <div class="image-preview-info">
-            <span id="image-preview-name">Görsel eklendi</span>
-            <button id="btn-remove-image" class="btn-link danger" type="button">Kaldır</button>
-          </div>
-        </div>
-
-        <!-- Emoji Picker -->
-        <div id="emoji-popover" class="emoji-popover hidden" role="dialog" aria-label="Emoji seçici"></div>
-
-        <!-- Composer -->
-        <form id="composer-form" class="composer">
-          <input id="file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" class="hidden" />
-          <button id="btn-attach" class="icon-btn" type="button" title="Görsel ekle">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-              <circle cx="8.5" cy="8.5" r="1.5"></circle>
-              <polyline points="21 15 16 10 5 21"></polyline>
-            </svg>
-          </button>
-          <button id="btn-emoji" class="icon-btn" type="button" title="Emoji ekle">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="10"></circle>
-              <path d="M8 14s1.5 2 4 2 4-2 4-2"></path>
-              <line x1="9" y1="9" x2="9.01" y2="9"></line>
-              <line x1="15" y1="9" x2="15.01" y2="9"></line>
-            </svg>
-          </button>
-          <textarea id="message-input" rows="1" placeholder="Bir mesaj yazın... (Enter: gönder, Shift+Enter: yeni satır)"></textarea>
-          <button id="btn-send" class="send-btn" type="submit" title="Gönder">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="22" y1="2" x2="11" y2="13"></line>
-              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-            </svg>
-          </button>
-        </form>
-      </div>
+      </section>
     </main>
   </div>
 
-  <!-- Profile Modal -->
-  <div id="profile-modal" class="modal-backdrop hidden">
+  <!-- Admin Create User Modal -->
+  <div id="admin-add-modal" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>Profil Ayarları</h3>
-        <button id="btn-close-profile" class="icon-btn small" type="button">&times;</button>
+        <h3>Yeni Kullanıcı Oluştur</h3>
+        <button id="btn-close-admin-add" class="icon-btn small" type="button">&times;</button>
       </div>
-      <form id="profile-form" class="modal-body">
+      <form id="admin-add-form" class="modal-body">
         <div class="field">
-          <label for="prof-displayname">Görünen Ad</label>
-          <input id="prof-displayname" type="text" maxlength="40" required />
+          <label for="adm-new-displayname">Görünen Ad</label>
+          <input id="adm-new-displayname" type="text" maxlength="40" placeholder="Örn: Mehmet Kaya" required />
         </div>
         <div class="field">
-          <label for="prof-bio">Durum / Hakkında</label>
-          <input id="prof-bio" type="text" maxlength="120" placeholder="Örn: Müsaitim, yazabilirsin!" />
+          <label for="adm-new-username">Kullanıcı Adı</label>
+          <div class="input-prefix">
+            <span>@</span>
+            <input id="adm-new-username" type="text" maxlength="20" placeholder="mehmet.kaya" required />
+          </div>
+        </div>
+        <div class="field">
+          <label for="adm-new-password">Şifre</label>
+          <input id="adm-new-password" type="password" minlength="4" placeholder="En az 4 karakter" required />
+        </div>
+        <div class="field">
+          <label for="adm-new-role">Rol</label>
+          <select id="adm-new-role" class="select-input">
+            <option value="user">Üye</option>
+            <option value="admin">Yönetici (Admin)</option>
+          </select>
         </div>
         <div class="field">
           <label>Avatar Rengi</label>
-          <div id="prof-colors" class="color-swatches"></div>
+          <div id="adm-new-colors" class="color-swatches"></div>
         </div>
         <div class="modal-footer">
-          <button id="btn-cancel-profile" class="btn-secondary" type="button">İptal</button>
-          <button class="btn-primary" type="submit">Kaydet</button>
+          <button id="btn-cancel-admin-add" class="btn-secondary" type="button">İptal</button>
+          <button class="btn-primary" type="submit">Kullanıcıyı Ekle</button>
         </div>
       </form>
     </div>

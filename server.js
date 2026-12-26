@@ -70,6 +70,25 @@ function shortId(prefix, len = 10) {
   return prefix + crypto.randomBytes(Math.ceil(len / 2)).toString("hex").slice(0, len);
 }
 
+function summarizeUserAgent(ua) {
+  const s = String(ua || "");
+  if (!s) return "Bilinmeyen Tarayıcı";
+  let browser = "Tarayıcı";
+  if (s.includes("Edg/")) browser = "Microsoft Edge";
+  else if (s.includes("Chrome/")) browser = "Google Chrome";
+  else if (s.includes("Firefox/")) browser = "Mozilla Firefox";
+  else if (s.includes("Safari/")) browser = "Safari";
+
+  let os = "";
+  if (s.includes("Windows")) os = "Windows";
+  else if (s.includes("Android")) os = "Android";
+  else if (s.includes("iPhone") || s.includes("iPad")) os = "iOS";
+  else if (s.includes("Mac OS")) os = "macOS";
+  else if (s.includes("Linux")) os = "Linux";
+
+  return os ? `${browser} (${os})` : browser;
+}
+
 // ================= SIMPLE RATE LIMITER (AUTH) =================
 const authRateMap = new Map();
 function isRateLimited(ip) {
@@ -106,6 +125,20 @@ function createJsonStore() {
         db.users = Array.isArray(parsed.users) ? parsed.users : [];
         db.messages = Array.isArray(parsed.messages) ? parsed.messages : [];
         db.sessions = Array.isArray(parsed.sessions) ? parsed.sessions : [];
+
+        let hasAdmin = db.users.some((u) => u.role === "admin");
+        db.users.forEach((u, idx) => {
+          if (!u.role) {
+            u.role = !hasAdmin && idx === 0 ? "admin" : "user";
+            if (u.role === "admin") hasAdmin = true;
+          }
+          if (typeof u.banned !== "boolean") u.banned = false;
+          if (!Array.isArray(u.blockedUserIds)) u.blockedUserIds = [];
+        });
+        db.sessions.forEach((s) => {
+          if (!s.id) s.id = shortId("s_", 8);
+          if (!s.userAgent) s.userAgent = "Tarayıcı";
+        });
       }
     } catch (err) {
       console.error("JSON veritabani okuma uyarisi:", err.message);
@@ -128,6 +161,9 @@ function createJsonStore() {
   return {
     mode: "json",
     async init() {},
+    async countUsers() {
+      return db.users.length;
+    },
     async findUserByUsername(username) {
       return db.users.find((u) => u.username === username) || null;
     },
@@ -146,6 +182,20 @@ function createJsonStore() {
       save();
       return u;
     },
+    async deleteUser(id) {
+      const idx = db.users.findIndex((u) => u.id === id);
+      if (idx === -1) return false;
+      db.users.splice(idx, 1);
+      db.sessions = db.sessions.filter((s) => s.userId !== id);
+      db.messages = db.messages.filter((m) => m.senderId !== id && m.recipientId !== id);
+      db.users.forEach((u) => {
+        if (Array.isArray(u.blockedUserIds)) {
+          u.blockedUserIds = u.blockedUserIds.filter((b) => b !== id);
+        }
+      });
+      save();
+      return true;
+    },
     async listUsers() {
       return [...db.users].sort((a, b) => a.displayName.localeCompare(b.displayName, "tr"));
     },
@@ -156,8 +206,31 @@ function createJsonStore() {
     async findSession(token) {
       return db.sessions.find((s) => s.token === token) || null;
     },
+    async listUserSessions(userId) {
+      return db.sessions
+        .filter((s) => s.userId === userId)
+        .sort((a, b) => b.createdAt - a.createdAt);
+    },
     async deleteSession(token) {
       db.sessions = db.sessions.filter((s) => s.token !== token);
+      save();
+    },
+    async deleteSessionById(userId, sessionId, currentToken) {
+      const before = db.sessions.length;
+      db.sessions = db.sessions.filter((s) => !(s.userId === userId && s.id === sessionId && s.token !== currentToken));
+      const removed = before - db.sessions.length;
+      if (removed > 0) save();
+      return removed > 0;
+    },
+    async revokeOtherSessions(userId, currentToken) {
+      const before = db.sessions.length;
+      db.sessions = db.sessions.filter((s) => !(s.userId === userId && s.token !== currentToken));
+      const removed = before - db.sessions.length;
+      if (removed > 0) save();
+      return removed;
+    },
+    async deleteAllUserSessions(userId) {
+      db.sessions = db.sessions.filter((s) => s.userId !== userId);
       save();
     },
     async addMessage(msg) {
@@ -170,6 +243,20 @@ function createJsonStore() {
         .filter((m) => m.conversationId === conversationId)
         .sort((a, b) => a.createdAt - b.createdAt)
         .slice(-limit);
+    },
+    async getAllActiveMessages() {
+      return db.messages.filter((m) => !m.deleted);
+    },
+    async getUserStats(userId) {
+      const sent = db.messages.filter((m) => m.senderId === userId && !m.deleted).length;
+      const recv = db.messages.filter((m) => m.recipientId === userId && !m.deleted).length;
+      const dmSet = new Set();
+      db.messages.forEach((m) => {
+        if (m.conversationId.startsWith("dm:") && (m.senderId === userId || m.recipientId === userId)) {
+          dmSet.add(m.conversationId);
+        }
+      });
+      return { totalMessagesSent: sent, totalMessagesReceived: recv, dmConversationsCount: dmSet.size };
     },
     async getConversationsForUser(userId) {
       const grouped = new Map();
@@ -206,8 +293,10 @@ function createJsonStore() {
       if (updatedIds.length > 0) save();
       return updatedIds;
     },
-    async deleteMessage(messageId, senderId) {
-      const target = db.messages.find((m) => m.id === messageId && m.senderId === senderId && !m.deleted);
+    async deleteMessage(messageId, actor) {
+      const target = db.messages.find(
+        (m) => m.id === messageId && (m.senderId === actor.id || actor.role === "admin") && !m.deleted
+      );
       if (!target) return null;
       target.deleted = true;
       target.text = "";
@@ -236,6 +325,9 @@ function createPostgresStore(connString) {
       passwordSalt: row.password_salt,
       avatarColor: row.avatar_color,
       bio: row.bio || "",
+      role: row.role || "user",
+      banned: !!row.banned,
+      blockedUserIds: Array.isArray(row.blocked_user_ids) ? row.blocked_user_ids : [],
       createdAt: Number(row.created_at),
       lastSeen: Number(row.last_seen)
     };
@@ -268,17 +360,27 @@ function createPostgresStore(connString) {
           password_salt TEXT NOT NULL,
           avatar_color TEXT NOT NULL,
           bio TEXT NOT NULL DEFAULT '',
+          role TEXT NOT NULL DEFAULT 'user',
+          banned BOOLEAN NOT NULL DEFAULT FALSE,
+          blocked_user_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
           created_at BIGINT NOT NULL,
           last_seen BIGINT NOT NULL
         )
       `);
+      await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user'");
+      await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS banned BOOLEAN NOT NULL DEFAULT FALSE");
+      await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked_user_ids JSONB NOT NULL DEFAULT '[]'::jsonb");
       await pool.query(`
         CREATE TABLE IF NOT EXISTS sessions (
           token TEXT PRIMARY KEY,
+          id TEXT NOT NULL DEFAULT '',
           user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          user_agent TEXT NOT NULL DEFAULT 'Tarayıcı',
           created_at BIGINT NOT NULL
         )
       `);
+      await pool.query("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS id TEXT NOT NULL DEFAULT ''");
+      await pool.query("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS user_agent TEXT NOT NULL DEFAULT 'Tarayıcı'");
       await pool.query(`
         CREATE TABLE IF NOT EXISTS messages (
           id TEXT PRIMARY KEY,
@@ -296,6 +398,10 @@ function createPostgresStore(connString) {
         CREATE INDEX IF NOT EXISTS idx_messages_conv_created ON messages (conversation_id, created_at)
       `);
     },
+    async countUsers() {
+      const r = await pool.query("SELECT COUNT(*)::int AS cnt FROM users");
+      return r.rows[0].cnt;
+    },
     async findUserByUsername(username) {
       const r = await pool.query("SELECT * FROM users WHERE username = $1", [username]);
       return mapUser(r.rows[0]);
@@ -306,9 +412,13 @@ function createPostgresStore(connString) {
     },
     async createUser(user) {
       await pool.query(
-        `INSERT INTO users (id, username, display_name, password_hash, password_salt, avatar_color, bio, created_at, last_seen)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [user.id, user.username, user.displayName, user.passwordHash, user.passwordSalt, user.avatarColor, user.bio, user.createdAt, user.lastSeen]
+        `INSERT INTO users (id, username, display_name, password_hash, password_salt, avatar_color, bio, role, banned, blocked_user_ids, created_at, last_seen)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12)`,
+        [
+          user.id, user.username, user.displayName, user.passwordHash, user.passwordSalt,
+          user.avatarColor, user.bio, user.role || "user", !!user.banned,
+          JSON.stringify(user.blockedUserIds || []), user.createdAt, user.lastSeen
+        ]
       );
       return user;
     },
@@ -317,10 +427,21 @@ function createPostgresStore(connString) {
       if (!current) return null;
       const next = Object.assign({}, current, patch);
       await pool.query(
-        `UPDATE users SET display_name=$2, bio=$3, avatar_color=$4, last_seen=$5 WHERE id=$1`,
-        [id, next.displayName, next.bio, next.avatarColor, next.lastSeen]
+        `UPDATE users SET display_name=$2, bio=$3, avatar_color=$4, last_seen=$5,
+                          password_hash=$6, password_salt=$7, role=$8, banned=$9, blocked_user_ids=$10::jsonb
+         WHERE id=$1`,
+        [
+          id, next.displayName, next.bio, next.avatarColor, next.lastSeen,
+          next.passwordHash, next.passwordSalt, next.role, !!next.banned,
+          JSON.stringify(next.blockedUserIds || [])
+        ]
       );
       return next;
+    },
+    async deleteUser(id) {
+      await pool.query("DELETE FROM messages WHERE sender_id = $1 OR recipient_id = $1", [id]);
+      const r = await pool.query("DELETE FROM users WHERE id = $1", [id]);
+      return r.rowCount > 0;
     },
     async listUsers() {
       const r = await pool.query("SELECT * FROM users ORDER BY LOWER(display_name) ASC");
@@ -328,17 +449,44 @@ function createPostgresStore(connString) {
     },
     async createSession(session) {
       await pool.query(
-        "INSERT INTO sessions (token, user_id, created_at) VALUES ($1,$2,$3)",
-        [session.token, session.userId, session.createdAt]
+        "INSERT INTO sessions (token, id, user_id, user_agent, created_at) VALUES ($1,$2,$3,$4,$5)",
+        [session.token, session.id, session.userId, session.userAgent || "Tarayıcı", session.createdAt]
       );
     },
     async findSession(token) {
-      const r = await pool.query("SELECT token, user_id, created_at FROM sessions WHERE token = $1", [token]);
+      const r = await pool.query("SELECT token, id, user_id, user_agent, created_at FROM sessions WHERE token = $1", [token]);
       if (!r.rows[0]) return null;
-      return { token: r.rows[0].token, userId: r.rows[0].user_id, createdAt: Number(r.rows[0].created_at) };
+      return {
+        token: r.rows[0].token,
+        id: r.rows[0].id || shortId("s_", 8),
+        userId: r.rows[0].user_id,
+        userAgent: r.rows[0].user_agent || "Tarayıcı",
+        createdAt: Number(r.rows[0].created_at)
+      };
+    },
+    async listUserSessions(userId) {
+      const r = await pool.query("SELECT token, id, user_id, user_agent, created_at FROM sessions WHERE user_id = $1 ORDER BY created_at DESC", [userId]);
+      return r.rows.map((row) => ({
+        token: row.token,
+        id: row.id || row.token.slice(0, 10),
+        userId: row.user_id,
+        userAgent: row.user_agent || "Tarayıcı",
+        createdAt: Number(row.created_at)
+      }));
     },
     async deleteSession(token) {
       await pool.query("DELETE FROM sessions WHERE token = $1", [token]);
+    },
+    async deleteSessionById(userId, sessionId, currentToken) {
+      const r = await pool.query("DELETE FROM sessions WHERE user_id = $1 AND id = $2 AND token <> $3", [userId, sessionId, currentToken]);
+      return r.rowCount > 0;
+    },
+    async revokeOtherSessions(userId, currentToken) {
+      const r = await pool.query("DELETE FROM sessions WHERE user_id = $1 AND token <> $2", [userId, currentToken]);
+      return r.rowCount;
+    },
+    async deleteAllUserSessions(userId) {
+      await pool.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
     },
     async addMessage(msg) {
       await pool.query(
@@ -356,6 +504,23 @@ function createPostgresStore(connString) {
         [conversationId, limit]
       );
       return r.rows.map(mapMsg);
+    },
+    async getAllActiveMessages() {
+      const r = await pool.query("SELECT id, conversation_id, sender_id, recipient_id, created_at, deleted FROM messages WHERE deleted = FALSE");
+      return r.rows.map(mapMsg);
+    },
+    async getUserStats(userId) {
+      const r1 = await pool.query("SELECT COUNT(*)::int AS cnt FROM messages WHERE sender_id = $1 AND deleted = FALSE", [userId]);
+      const r2 = await pool.query("SELECT COUNT(*)::int AS cnt FROM messages WHERE recipient_id = $1 AND deleted = FALSE", [userId]);
+      const r3 = await pool.query(
+        "SELECT COUNT(DISTINCT conversation_id)::int AS cnt FROM messages WHERE conversation_id LIKE 'dm:%' AND (sender_id = $1 OR recipient_id = $1)",
+        [userId]
+      );
+      return {
+        totalMessagesSent: r1.rows[0].cnt,
+        totalMessagesReceived: r2.rows[0].cnt,
+        dmConversationsCount: r3.rows[0].cnt
+      };
     },
     async getConversationsForUser(userId) {
       const r = await pool.query(
@@ -397,21 +562,23 @@ function createPostgresStore(connString) {
       );
       return r.rows.map((x) => x.id);
     },
-    async deleteMessage(messageId, senderId) {
-      const r = await pool.query(
-        `UPDATE messages
-         SET deleted = TRUE, text = '', image_data = ''
-         WHERE id = $1 AND sender_id = $2 AND deleted = FALSE
-         RETURNING *`,
-        [messageId, senderId]
-      );
+    async deleteMessage(messageId, actor) {
+      const r = actor.role === "admin"
+        ? await pool.query(
+            `UPDATE messages SET deleted = TRUE, text = '', image_data = '' WHERE id = $1 AND deleted = FALSE RETURNING *`,
+            [messageId]
+          )
+        : await pool.query(
+            `UPDATE messages SET deleted = TRUE, text = '', image_data = '' WHERE id = $1 AND sender_id = $2 AND deleted = FALSE RETURNING *`,
+            [messageId, actor.id]
+          );
       return mapMsg(r.rows[0]);
     }
   };
 }
 
 // ================= CONNECTIONS & HELPERS =================
-const connections = new Set(); // { ws, userId }
+const connections = new Set();
 
 function isUserOnline(userId) {
   for (const c of connections) {
@@ -428,17 +595,23 @@ function getOnlineUserIds() {
   return Array.from(set);
 }
 
-function toPublicUser(u) {
-  return {
+function toPublicUser(u, includePrivate = false) {
+  const obj = {
     id: u.id,
     username: u.username,
     displayName: u.displayName,
     avatarColor: u.avatarColor || "#6366f1",
     bio: u.bio || "",
+    role: u.role || "user",
+    banned: !!u.banned,
     createdAt: u.createdAt,
     lastSeen: u.lastSeen,
     online: isUserOnline(u.id)
   };
+  if (includePrivate) {
+    obj.blockedUserIds = Array.isArray(u.blockedUserIds) ? [...u.blockedUserIds] : [];
+  }
+  return obj;
 }
 
 function makeDmId(u1, u2) {
@@ -470,6 +643,20 @@ function broadcastUsers(userIds, payload) {
   for (const c of connections) {
     if (c.ws.readyState === WebSocket.OPEN && set.has(c.userId)) {
       c.ws.send(raw);
+    }
+  }
+}
+
+function kickUserConnections(userId, reasonType, message) {
+  const raw = JSON.stringify({ type: reasonType, message });
+  for (const c of connections) {
+    if (c.userId === userId) {
+      try {
+        if (c.ws.readyState === WebSocket.OPEN) {
+          c.ws.send(raw);
+          c.ws.close(1008, reasonType);
+        }
+      } catch (_) {}
     }
   }
 }
@@ -522,7 +709,9 @@ async function authenticate(token) {
   if (!token) return null;
   const session = await store.findSession(token);
   if (!session) return null;
-  return store.findUserById(session.userId);
+  const u = await store.findUserById(session.userId);
+  if (!u || u.banned) return null;
+  return u;
 }
 
 function serveStatic(res, pathname) {
@@ -550,6 +739,11 @@ function serveStatic(res, pathname) {
 
 // ================= MESSAGE OPERATIONS =================
 async function processSendMessage(sender, payload) {
+  const freshSender = (await store.findUserById(sender.id)) || sender;
+  if (freshSender.banned) {
+    return { error: "Hesabınız askıya alınmıştır." };
+  }
+
   let convId = String(payload.conversationId || "").trim();
   let recipientId = String(payload.recipientId || "").trim();
   let text = String(payload.text || "").trim();
@@ -565,10 +759,10 @@ async function processSendMessage(sender, payload) {
   }
 
   if (!convId) {
-    convId = recipientId ? makeDmId(sender.id, recipientId) : "general";
+    convId = recipientId ? makeDmId(freshSender.id, recipientId) : "general";
   }
 
-  const access = canAccessConversation(sender.id, convId);
+  const access = canAccessConversation(freshSender.id, convId);
   if (!access.allowed) {
     return { error: "Bu sohbete mesaj gönderme yetkiniz yok." };
   }
@@ -577,6 +771,12 @@ async function processSendMessage(sender, payload) {
     recipientId = access.otherUserId;
     const targetUser = await store.findUserById(recipientId);
     if (!targetUser) return { error: "Alıcı kullanıcı bulunamadı." };
+    if ((freshSender.blockedUserIds || []).includes(recipientId)) {
+      return { error: "Bu kullanıcıyı engellediniz. Mesaj göndermek için önce engeli kaldırın." };
+    }
+    if ((targetUser.blockedUserIds || []).includes(freshSender.id)) {
+      return { error: "Bu kullanıcıya mesaj gönderemezsiniz." };
+    }
   } else {
     recipientId = "";
   }
@@ -584,12 +784,12 @@ async function processSendMessage(sender, payload) {
   const msg = {
     id: shortId("m_", 12),
     conversationId: convId,
-    senderId: sender.id,
+    senderId: freshSender.id,
     recipientId,
     text,
     imageData,
     createdAt: Date.now(),
-    readBy: [sender.id],
+    readBy: [freshSender.id],
     deleted: false
   };
 
@@ -599,17 +799,17 @@ async function processSendMessage(sender, payload) {
   if (convId === "general") {
     broadcastAll(evt);
   } else {
-    broadcastUsers([sender.id, recipientId], evt);
+    broadcastUsers([freshSender.id, recipientId], evt);
   }
 
   return { message: msg };
 }
 
 async function processDeleteMessage(user, messageId) {
-  const deleted = await store.deleteMessage(messageId, user.id);
+  const deleted = await store.deleteMessage(messageId, user);
   if (!deleted) return false;
 
-  const access = canAccessConversation(user.id, deleted.conversationId);
+  const access = canAccessConversation(deleted.senderId, deleted.conversationId);
   const evt = {
     type: "message_deleted",
     messageId: deleted.id,
@@ -619,7 +819,7 @@ async function processDeleteMessage(user, messageId) {
   if (deleted.conversationId === "general") {
     broadcastAll(evt);
   } else {
-    broadcastUsers([user.id, access.otherUserId], evt);
+    broadcastUsers([deleted.senderId, access.otherUserId], evt);
   }
   return true;
 }
@@ -690,6 +890,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 409, { error: "Bu kullanıcı adı zaten alınmış." });
       }
 
+      const isFirst = (await store.countUsers()) === 0;
       const { hash, salt } = await hashPassword(password);
       const now = Date.now();
       const user = {
@@ -700,17 +901,25 @@ const server = http.createServer(async (req, res) => {
         passwordSalt: salt,
         avatarColor,
         bio: "Merhaba! Sohbet uygulamasına katıldım.",
+        role: isFirst ? "admin" : "user",
+        banned: false,
+        blockedUserIds: [],
         createdAt: now,
         lastSeen: now
       };
 
       await store.createUser(user);
       const token = randomToken(32);
-      await store.createSession({ token, userId: user.id, createdAt: now });
+      await store.createSession({
+        id: shortId("s_", 8),
+        token,
+        userId: user.id,
+        userAgent: summarizeUserAgent(req.headers["user-agent"]),
+        createdAt: now
+      });
 
-      const pub = toPublicUser(user);
-      broadcastAll({ type: "user_registered", user: pub });
-      return sendJson(res, 201, { token, user: pub });
+      broadcastAll({ type: "user_registered", user: toPublicUser(user, false) });
+      return sendJson(res, 201, { token, user: toPublicUser(user, true) });
     }
 
     // Login
@@ -726,13 +935,22 @@ const server = http.createServer(async (req, res) => {
       if (!user || !(await verifyPassword(password, user.passwordHash, user.passwordSalt))) {
         return sendJson(res, 401, { error: "Kullanıcı adı veya şifre hatalı." });
       }
+      if (user.banned) {
+        return sendJson(res, 403, { error: "Hesabınız yönetici tarafından askıya alınmıştır." });
+      }
 
       const now = Date.now();
       await store.updateUser(user.id, { lastSeen: now });
       const token = randomToken(32);
-      await store.createSession({ token, userId: user.id, createdAt: now });
+      await store.createSession({
+        id: shortId("s_", 8),
+        token,
+        userId: user.id,
+        userAgent: summarizeUserAgent(req.headers["user-agent"]),
+        createdAt: now
+      });
 
-      return sendJson(res, 200, { token, user: toPublicUser({ ...user, lastSeen: now }) });
+      return sendJson(res, 200, { token, user: toPublicUser({ ...user, lastSeen: now }, true) });
     }
 
     // Authenticated endpoints
@@ -748,7 +966,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/api/me" && method === "GET") {
-      return sendJson(res, 200, { user: toPublicUser(currentUser) });
+      return sendJson(res, 200, { user: toPublicUser(currentUser, true) });
     }
 
     if (pathname === "/api/me" && method === "PUT") {
@@ -765,13 +983,214 @@ const server = http.createServer(async (req, res) => {
       if (HEX_COLOR_RE.test(avatarColor)) patch.avatarColor = avatarColor;
 
       const updated = await store.updateUser(currentUser.id, patch);
-      const pub = toPublicUser(updated);
-      broadcastAll({ type: "user_updated", user: pub });
-      return sendJson(res, 200, { user: pub });
+      broadcastAll({ type: "user_updated", user: toPublicUser(updated, false) });
+      return sendJson(res, 200, { user: toPublicUser(updated, true) });
+    }
+
+    // ================= ACCOUNT PANEL ENDPOINTS =================
+    if (pathname === "/api/account/overview" && method === "GET") {
+      const [stats, sessions, allUsers] = await Promise.all([
+        store.getUserStats(currentUser.id),
+        store.listUserSessions(currentUser.id),
+        store.listUsers()
+      ]);
+      const blockedSet = new Set(currentUser.blockedUserIds || []);
+      const blockedUsers = allUsers.filter((u) => blockedSet.has(u.id)).map((u) => toPublicUser(u, false));
+
+      return sendJson(res, 200, {
+        user: toPublicUser(currentUser, true),
+        stats: {
+          ...stats,
+          activeSessionsCount: sessions.length,
+          joinedAt: currentUser.createdAt
+        },
+        sessions: sessions.map((s) => ({
+          id: s.id,
+          userAgent: s.userAgent || "Tarayıcı",
+          createdAt: s.createdAt,
+          isCurrent: s.token === token
+        })),
+        blockedUsers
+      });
+    }
+
+    if (pathname === "/api/account/password" && method === "PUT") {
+      const body = await readJsonBody(req);
+      const currentPwd = String(body.currentPassword || "");
+      const newPwd = String(body.newPassword || "");
+
+      if (!(await verifyPassword(currentPwd, currentUser.passwordHash, currentUser.passwordSalt))) {
+        return sendJson(res, 400, { error: "Mevcut şifreniz hatalı." });
+      }
+      if (newPwd.length < 4) {
+        return sendJson(res, 400, { error: "Yeni şifre en az 4 karakter olmalıdır." });
+      }
+      const { hash, salt } = await hashPassword(newPwd);
+      await store.updateUser(currentUser.id, { passwordHash: hash, passwordSalt: salt });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (pathname === "/api/account/sessions/revoke-others" && method === "POST") {
+      const removedCount = await store.revokeOtherSessions(currentUser.id, token);
+      return sendJson(res, 200, { ok: true, removedCount });
+    }
+
+    if (pathname.startsWith("/api/account/sessions/") && method === "DELETE") {
+      const sessId = decodeURIComponent(pathname.slice("/api/account/sessions/".length));
+      const ok = await store.deleteSessionById(currentUser.id, sessId, token);
+      if (!ok) {
+        return sendJson(res, 400, { error: "Oturum bulunamadı veya mevcut oturum buradan kapatılamaz." });
+      }
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (pathname.startsWith("/api/account/block/") && (method === "POST" || method === "DELETE")) {
+      const targetId = decodeURIComponent(pathname.slice("/api/account/block/".length));
+      if (targetId === currentUser.id) {
+        return sendJson(res, 400, { error: "Kendinizi engelleyemezsiniz." });
+      }
+      const list = new Set(currentUser.blockedUserIds || []);
+      if (method === "POST") list.add(targetId);
+      else list.delete(targetId);
+      const nextList = Array.from(list);
+      await store.updateUser(currentUser.id, { blockedUserIds: nextList });
+      return sendJson(res, 200, { ok: true, blockedUserIds: nextList });
+    }
+
+    // ================= ADMIN PANEL ENDPOINTS =================
+    if (pathname.startsWith("/api/admin/")) {
+      if (currentUser.role !== "admin") {
+        return sendJson(res, 403, { error: "Bu işlem için yönetici (Admin) yetkisi gereklidir." });
+      }
+
+      if (pathname === "/api/admin/overview" && method === "GET") {
+        const [users, activeMsgs] = await Promise.all([
+          store.listUsers(),
+          store.getAllActiveMessages()
+        ]);
+        const countMap = new Map();
+        for (const m of activeMsgs) {
+          countMap.set(m.senderId, (countMap.get(m.senderId) || 0) + 1);
+        }
+        const enriched = users
+          .sort((a, b) => (b.role === "admin" ? 1 : 0) - (a.role === "admin" ? 1 : 0) || a.displayName.localeCompare(b.displayName, "tr"))
+          .map((u) => ({
+            ...toPublicUser(u, false),
+            messageCount: countMap.get(u.id) || 0
+          }));
+
+        return sendJson(res, 200, {
+          stats: {
+            totalUsers: users.length,
+            onlineUsers: getOnlineUserIds().length,
+            bannedUsers: users.filter((u) => u.banned).length,
+            totalMessages: activeMsgs.length,
+            dmMessages: activeMsgs.filter((m) => m.conversationId.startsWith("dm:")).length,
+            generalMessages: activeMsgs.filter((m) => m.conversationId === "general").length
+          },
+          users: enriched
+        });
+      }
+
+      if (pathname === "/api/admin/users" && method === "POST") {
+        const body = await readJsonBody(req);
+        const username = String(body.username || "").trim().toLowerCase();
+        const displayName = String(body.displayName || "").trim();
+        const password = String(body.password || "");
+        const role = String(body.role || "user").trim().toLowerCase() === "admin" ? "admin" : "user";
+        let avatarColor = String(body.avatarColor || "").trim();
+
+        if (!USERNAME_RE.test(username)) {
+          return sendJson(res, 400, { error: "Geçersiz kullanıcı adı (3-20 karakter, küçük harf/rakam)." });
+        }
+        if (!displayName || displayName.length > 40) {
+          return sendJson(res, 400, { error: "Görünen ad 1-40 karakter olmalıdır." });
+        }
+        if (password.length < 4) {
+          return sendJson(res, 400, { error: "Şifre en az 4 karakter olmalıdır." });
+        }
+        if (!HEX_COLOR_RE.test(avatarColor)) {
+          avatarColor = DEFAULT_COLORS[username.charCodeAt(0) % DEFAULT_COLORS.length];
+        }
+
+        if (await store.findUserByUsername(username)) {
+          return sendJson(res, 409, { error: "Bu kullanıcı adı zaten mevcut." });
+        }
+
+        const { hash, salt } = await hashPassword(password);
+        const now = Date.now();
+        const created = {
+          id: shortId("u_", 10),
+          username,
+          displayName,
+          passwordHash: hash,
+          passwordSalt: salt,
+          avatarColor,
+          bio: "Yönetici tarafından eklendi.",
+          role,
+          banned: false,
+          blockedUserIds: [],
+          createdAt: now,
+          lastSeen: now
+        };
+        await store.createUser(created);
+        const pub = toPublicUser(created, false);
+        broadcastAll({ type: "user_registered", user: pub });
+        return sendJson(res, 201, { user: pub });
+      }
+
+      if (pathname.startsWith("/api/admin/users/") && pathname.endsWith("/role") && method === "PUT") {
+        const targetId = decodeURIComponent(pathname.slice("/api/admin/users/".length, -"/role".length));
+        const body = await readJsonBody(req);
+        const newRole = String(body.role || "").trim().toLowerCase();
+        if (newRole !== "admin" && newRole !== "user") {
+          return sendJson(res, 400, { error: "Geçersiz rol." });
+        }
+        if (targetId === currentUser.id && newRole !== "admin") {
+          return sendJson(res, 400, { error: "Kendi yönetici yetkinizi kaldıramazsınız." });
+        }
+        const updated = await store.updateUser(targetId, { role: newRole });
+        if (!updated) return sendJson(res, 404, { error: "Kullanıcı bulunamadı." });
+        const pub = toPublicUser(updated, false);
+        broadcastAll({ type: "user_updated", user: pub });
+        return sendJson(res, 200, { user: pub });
+      }
+
+      if (pathname.startsWith("/api/admin/users/") && pathname.endsWith("/ban") && method === "PUT") {
+        const targetId = decodeURIComponent(pathname.slice("/api/admin/users/".length, -"/ban".length));
+        const body = await readJsonBody(req);
+        const banned = !!body.banned;
+        if (targetId === currentUser.id) {
+          return sendJson(res, 400, { error: "Kendi hesabınızı yasaklayamazsınız." });
+        }
+        const updated = await store.updateUser(targetId, { banned });
+        if (!updated) return sendJson(res, 404, { error: "Kullanıcı bulunamadı." });
+        if (banned) {
+          await store.deleteAllUserSessions(targetId);
+          kickUserConnections(targetId, "account_banned", "Hesabınız yönetici tarafından askıya alındı.");
+        }
+        const pub = toPublicUser(updated, false);
+        broadcastAll({ type: "user_updated", user: pub });
+        return sendJson(res, 200, { user: pub });
+      }
+
+      if (pathname.startsWith("/api/admin/users/") && method === "DELETE") {
+        const targetId = decodeURIComponent(pathname.slice("/api/admin/users/".length));
+        if (targetId === currentUser.id) {
+          return sendJson(res, 400, { error: "Kendi hesabınızı silemezsiniz." });
+        }
+        const ok = await store.deleteUser(targetId);
+        if (!ok) return sendJson(res, 404, { error: "Kullanıcı bulunamadı." });
+        kickUserConnections(targetId, "account_deleted", "Hesabınız yönetici tarafından silindi.");
+        broadcastAll({ type: "user_deleted", userId: targetId });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      return sendJson(res, 404, { error: "Yönetici uç noktası bulunamadı." });
     }
 
     if (pathname === "/api/users" && method === "GET") {
-      const users = (await store.listUsers()).map(toPublicUser);
+      const users = (await store.listUsers()).map((u) => toPublicUser(u, u.id === currentUser.id));
       return sendJson(res, 200, { users, onlineUserIds: getOnlineUserIds() });
     }
 
