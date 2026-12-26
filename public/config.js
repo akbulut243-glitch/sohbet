@@ -1,0 +1,1 @@
+window.SOHBET_DEFAULT_SERVER_URL = "";

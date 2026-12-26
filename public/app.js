@@ -14,8 +14,10 @@
 
   const isMultiTab = new URLSearchParams(window.location.search).get("multi") === "1";
 
+  const defaultServerUrl = (window.SOHBET_DEFAULT_SERVER_URL || "").trim().replace(/\/+$/, "");
+
   const state = {
-    serverUrl: (localStorage.getItem("sohbet_server_url") || "").replace(/\/+$/, ""),
+    serverUrl: (localStorage.getItem("sohbet_server_url") || defaultServerUrl).replace(/\/+$/, ""),
     token: null,
     me: null,
     users: new Map(),
