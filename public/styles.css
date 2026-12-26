@@ -1121,3 +1121,61 @@ html[data-theme="light"] .form-error { color: #b91c1c; }
   z-index: 2;
 }
 
+/* Permanent Quick Action Bar (Kişi Ekle + Yeni Grup Kur) */
+.quick-action-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+}
+.qact-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--accent);
+  background: var(--bg-active);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.qact-btn.primary {
+  background: var(--accent);
+  color: #fff;
+}
+.qact-btn:active { transform: scale(0.97); }
+.qact-btn svg { width: 17px; height: 17px; flex-shrink: 0; }
+
+/* Visually hidden audio elements (NEVER display:none so iOS/Android never suspend audio!) */
+.sr-audio {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  opacity: 0.001;
+  pointer-events: none;
+  left: -9999px;
+  top: 0;
+}
+
+.call-mic-pill {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0, 92, 75, 0.88);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 99px;
+  z-index: 6;
+  white-space: nowrap;
+}
+.call-mic-pill.warn { background: rgba(239, 68, 68, 0.88); }
+
+

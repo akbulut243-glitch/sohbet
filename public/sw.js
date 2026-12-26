@@ -1,4 +1,4 @@
-const CACHE_NAME = "sohbet-mobil-v2";
+const CACHE_NAME = "sohbet-mobil-v3";
 const SHELL_ASSETS = [
   "/",
   "/index.html",

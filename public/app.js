@@ -89,6 +89,9 @@
     meName: $("me-name"),
     meHandle: $("me-handle"),
     btnCopyMyHandle: $("btn-copy-my-handle"),
+    quickActionBar: $("quick-action-bar"),
+    btnBarAddContact: $("btn-bar-add-contact"),
+    btnBarCreateGroup: $("btn-bar-create-group"),
 
     chatsList: $("chats-list"),
     contactsList: $("contacts-list"),
@@ -203,12 +206,14 @@
     callStageAvatar: $("call-stage-avatar"),
     callStageName: $("call-stage-name"),
     callStageSub: $("call-stage-sub"),
+    callMicPill: $("call-mic-pill"),
     btnCallMute: $("btn-call-mute"),
     iconMicOn: $("icon-mic-on"),
     iconMicOff: $("icon-mic-off"),
     btnCallCam: $("btn-call-cam"),
     iconCamOn: $("icon-cam-on"),
     iconCamOff: $("icon-cam-off"),
+    btnCallAudioFix: $("btn-call-audio-fix"),
     btnCallHangup: $("btn-call-hangup"),
 
     lightboxModal: $("lightbox-modal"),
@@ -370,6 +375,7 @@
     document.querySelectorAll("[data-mtab]").forEach((btn) => btn.classList.toggle("active", btn.getAttribute("data-mtab") === tab));
     ["chats", "contacts", "calls", "account", "admin"].forEach((t) => $("tabview-" + t).classList.toggle("hidden", t !== tab));
     els.fabAddContact.classList.toggle("hidden", tab !== "chats" && tab !== "contacts");
+    els.quickActionBar.classList.toggle("hidden", tab !== "chats" && tab !== "contacts");
     if (tab === "chats") renderChatsList();
     else if (tab === "contacts") renderContactsList();
     else if (tab === "calls") renderCallsList();
@@ -1298,17 +1304,17 @@
     }
   }
 
-  // ================= WEBRTC CALLING ENGINE (1-TO-1 + GROUP MESH + IPHONE AUDIO FIX!) =================
+  // ================= WEBRTC CALLING ENGINE (1-TO-1 + GROUP MESH + 5-LAYER IPHONE AUDIO FIX!) =================
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
   const RTC_CONFIG = {
     iceServers: [
       { urls: "stun:stun.l.google.com:19302" },
       { urls: "stun:stun1.l.google.com:19302" },
       { urls: "stun:stun2.l.google.com:19302" },
       { urls: "stun:stun.cloudflare.com:3478" }
-    ],
-    bundlePolicy: "max-bundle",
-    rtcpMuxPolicy: "require",
-    iceCandidatePoolSize: 4
+    ]
   };
 
   const call = {
@@ -1323,18 +1329,20 @@
     localStream: null,
     // 1-to-1 peer state
     pc: null,
-    remoteAudioStream: null,
-    remoteVideoStream: null,
+    remoteAudioTracks: new Map(), // trackId -> MediaStreamTrack
+    remoteVideoTracks: new Map(), // trackId -> MediaStreamTrack
     pendingIce: [],
-    // Group mesh peer state: peerId -> { pc, audioStream, videoStream, audioEl, pendingIce }
+    // Group mesh peer state: peerId -> { pc, audioTracks: Map, videoTracks: Map, audioEl, pendingIce }
     groupPeers: new Map(),
     micMuted: false,
     camOff: false,
     connectedAt: 0,
     timerInterval: null,
+    statsInterval: null,
+    lastAudioBytesSent: 0,
     ringTimeout: null,
     ringtoneInterval: null,
-    ringtoneCtx: null      // Single shared AudioContext closed BEFORE getUserMedia (iOS fix!)
+    ringtoneCtx: null
   };
 
   function formatDuration(s) {
@@ -1351,18 +1359,16 @@
     }
   }
 
-  // Only play Web Audio ringtone when incoming (BEFORE getUserMedia runs — never during active mic capture on iOS!)
+  // On iOS, NEVER create an AudioContext before/during calls (prevents iOS AVAudioSession from locking out the mic!)
   function playIncomingRingtone() {
     stopCallTones();
-    if (!state.soundEnabled || call.localStream) return;
+    if (!state.soundEnabled || call.localStream || isIOS) return;
     const playChime = () => {
       if (call.localStream || call.status !== "incoming") { stopCallTones(); return; }
       try {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return;
-        if (!call.ringtoneCtx || call.ringtoneCtx.state === "closed") {
-          call.ringtoneCtx = new AC();
-        }
+        if (!call.ringtoneCtx || call.ringtoneCtx.state === "closed") call.ringtoneCtx = new AC();
         const ctx = call.ringtoneCtx;
         if (ctx.state === "suspended") ctx.resume().catch(() => {});
         const now = ctx.currentTime;
@@ -1380,21 +1386,33 @@
     call.ringtoneInterval = setInterval(playChime, 2100);
   }
 
-  // iOS Safari / WKWebView safe media acquisition:
-  // 1) Closes ringtone AudioContext FIRST so iOS AVAudioSession switches cleanly to PlayAndRecord!
-  // 2) Explicitly sets audio constraints + ensures every audio track is enabled!
+  // Unlock audio playback elements synchronously inside a user tap
+  function primeRemoteAudioElements() {
+    try {
+      els.remoteAudio.muted = false;
+      els.remoteAudio.volume = 1.0;
+      if (els.remoteAudio.srcObject) els.remoteAudio.play().catch(() => {});
+    } catch (_) { }
+    call.groupPeers.forEach((p) => {
+      try {
+        p.audioEl.muted = false;
+        p.audioEl.volume = 1.0;
+        if (p.audioEl.srcObject) p.audioEl.play().catch(() => {});
+      } catch (_) { }
+    });
+  }
+
+  // iOS Safari / WKWebView safe media capture:
+  // Uses plain `audio: true` fallback if constrained audio fails on older iOS versions!
   async function acquireMedia(wantVideo) {
     await stopCallTones();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       showToast("Kamera/mikrofon için HTTPS bağlantısı gerekir.", "error");
       return null;
     }
-    const audioOpts = {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true
-    };
+    const audioOpts = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
     let stream = null;
+
     if (wantVideo) {
       try {
         stream = await navigator.mediaDevices.getUserMedia({
@@ -1402,42 +1420,151 @@
           video: { facingMode: call.facingMode, width: { ideal: 640 }, height: { ideal: 480 } }
         });
       } catch (_) {
-        showToast("Kameraya erişilemedi; sesli olarak devam ediliyor.", "error");
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+        } catch (__) {
+          showToast("Kameraya erişilemedi; sesli olarak devam ediliyor.", "error");
+        }
       }
     }
     if (!stream) {
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: audioOpts, video: false });
       } catch (_) {
-        showToast("Mikrofon izni verilmedi veya bulunamadı — dinleme modundasınız.", "error");
-        return null;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        } catch (__) {
+          showToast("Mikrofon izni verilmedi — Ayarlardan mikrofon izni verin.", "error");
+          return null;
+        }
       }
     }
-    // Guarantee outgoing microphone tracks are unmuted & enabled for iOS!
-    stream.getAudioTracks().forEach((t) => { t.enabled = true; });
+
+    stream.getAudioTracks().forEach((t) => {
+      t.enabled = true;
+      t.onended = () => {
+        if (call.status === "active" || call.status === "connecting") {
+          refreshCallAudioAndMic(true);
+        }
+      };
+    });
     return stream;
   }
 
-  // Helper: attach ONLY video tracks to a muted <video> element so iOS WebKit never silences the mic!
+  // Re-acquires microphone and replaces track on all active PeerConnections + resumes all remote <audio>
+  async function refreshCallAudioAndMic(silent) {
+    primeRemoteAudioElements();
+    if (call.status === "idle") return;
+    try {
+      const fresh = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: false
+      });
+      const newAudioTrack = fresh.getAudioTracks()[0];
+      if (!newAudioTrack) return;
+      newAudioTrack.enabled = !call.micMuted;
+
+      if (!call.localStream) call.localStream = new MediaStream();
+      call.localStream.getAudioTracks().forEach((old) => {
+        try { old.stop(); } catch (_) { }
+        call.localStream.removeTrack(old);
+      });
+      call.localStream.addTrack(newAudioTrack);
+
+      const pcs = call.mode === "group"
+        ? Array.from(call.groupPeers.values()).map((p) => p.pc)
+        : (call.pc ? [call.pc] : []);
+
+      for (const pc of pcs) {
+        const sender = pc.getSenders().find((s) => (s.track && s.track.kind === "audio") ||
+          (pc.getTransceivers && pc.getTransceivers().some((tr) => tr.sender === s && tr.receiver && tr.receiver.track && tr.receiver.track.kind === "audio")));
+        if (sender) {
+          await sender.replaceTrack(newAudioTrack);
+        } else {
+          pc.addTrack(newAudioTrack, call.localStream);
+        }
+      }
+      if (!silent) showToast("Mikrofon ve ses bağlantısı yenilendi!", "success");
+      updateMicIndicator("🎤 Mikrofon Yenilendi", false);
+    } catch (_) {
+      if (!silent) showToast("Mikrofon erişimi alınamadı (iPhone Ayarlar > Mikrofon iznini kontrol edin).", "error");
+    }
+  }
+
+  function updateMicIndicator(text, isWarn) {
+    if (!els.callMicPill) return;
+    if (!text) { els.callMicPill.classList.add("hidden"); return; }
+    els.callMicPill.textContent = text;
+    els.callMicPill.classList.toggle("warn", !!isWarn);
+    els.callMicPill.classList.remove("hidden");
+  }
+
+  function startAudioStatsMonitor() {
+    if (call.statsInterval) clearInterval(call.statsInterval);
+    call.lastAudioBytesSent = 0;
+    call.statsInterval = setInterval(async () => {
+      if (call.status !== "active") return;
+      if (call.micMuted) {
+        updateMicIndicator("🔇 Mikrofon Kapalı", true);
+        return;
+      }
+      const hasAudioTrack = !!(call.localStream && call.localStream.getAudioTracks().some((t) => t.readyState === "live" && t.enabled));
+      if (!hasAudioTrack) {
+        updateMicIndicator("⚠️ Mikrofon yok — Hoparlör simgesine dokun", true);
+        return;
+      }
+      const pcs = call.mode === "group"
+        ? Array.from(call.groupPeers.values()).map((p) => p.pc)
+        : (call.pc ? [call.pc] : []);
+      if (pcs.length === 0) {
+        updateMicIndicator("🎤 Mikrofon Hazır (Katılımcı bekleniyor)", false);
+        return;
+      }
+      try {
+        let totalSent = 0;
+        for (const pc of pcs) {
+          const stats = await pc.getStats();
+          stats.forEach((r) => {
+            if (r.type === "outbound-rtp" && (r.kind === "audio" || r.mediaType === "audio")) {
+              totalSent += (r.bytesSent || 0);
+            }
+          });
+        }
+        if (totalSent > call.lastAudioBytesSent) {
+          call.lastAudioBytesSent = totalSent;
+          updateMicIndicator("🎤 Ses İletiliyor", false);
+        } else {
+          updateMicIndicator("🎤 Mikrofon Aktif (Bağlanıyor...)", false);
+        }
+      } catch (_) { }
+    }, 2000);
+  }
+
+  // Helper: attach ONLY video tracks to a muted <video> element (prevents iOS WebKit mic silencing!)
   function attachVideoOnly(videoEl, stream) {
     if (!videoEl) return;
     const vTracks = stream ? stream.getVideoTracks().filter((t) => t.readyState === "live" && t.enabled) : [];
     if (vTracks.length > 0) {
-      videoEl.srcObject = new MediaStream(vTracks);
+      const currentTrackId = videoEl.dataset.trackId || "";
+      if (currentTrackId !== vTracks[0].id || !videoEl.srcObject) {
+        videoEl.srcObject = new MediaStream([vTracks[0]]);
+        videoEl.dataset.trackId = vTracks[0].id;
+      }
       videoEl.muted = true;
       videoEl.playsInline = true;
       videoEl.play().catch(() => {});
       videoEl.classList.remove("hidden");
     } else {
       videoEl.srcObject = null;
+      videoEl.dataset.trackId = "";
       videoEl.classList.add("hidden");
     }
   }
 
-  // Helper: attach local tracks BEFORE creating offer/answer (iOS sendrecv fix!)
+  // Always attach local audio/video tracks cleanly with explicit sendrecv direction (iOS fix!)
   function attachLocalTracksToPc(pc) {
-    const audioTracks = call.localStream ? call.localStream.getAudioTracks() : [];
-    const videoTracks = call.localStream ? call.localStream.getVideoTracks() : [];
+    const audioTracks = call.localStream ? call.localStream.getAudioTracks().filter((t) => t.readyState === "live") : [];
+    const videoTracks = call.localStream ? call.localStream.getVideoTracks().filter((t) => t.readyState === "live") : [];
 
     if (audioTracks.length > 0) {
       audioTracks.forEach((t) => {
@@ -1458,6 +1585,16 @@
     }
   }
 
+  function applyFreshAudioStream(audioEl, tracksMap) {
+    const live = Array.from(tracksMap.values()).filter((t) => t.readyState === "live");
+    if (live.length === 0) return;
+    // CRITICAL FIX: Always create a BRAND NEW MediaStream instance so Chrome/Android/iOS Safari ALWAYS trigger playback!
+    audioEl.srcObject = new MediaStream(live);
+    audioEl.muted = false;
+    audioEl.volume = 1.0;
+    audioEl.play().catch(() => {});
+  }
+
   function updateCallUI() {
     els.btnCallMute.classList.toggle("active-off", call.micMuted);
     els.iconMicOn.classList.toggle("hidden", call.micMuted);
@@ -1474,7 +1611,7 @@
       els.remoteVideo.classList.add("hidden");
       els.callVoiceStage.classList.add("hidden");
       els.groupCallGrid.classList.remove("hidden");
-      renderGroupCallGrid();
+      syncGroupCallGrid();
     } else {
       els.groupCallGrid.classList.add("hidden");
       els.localVideo.classList.toggle("rear-cam", call.facingMode === "environment");
@@ -1485,14 +1622,18 @@
 
   function updateRemoteDmVideoUI() {
     if (call.mode !== "dm") return;
-    const has = !!(call.remoteVideoStream && call.remoteVideoStream.getVideoTracks().some((t) => t.readyState === "live" && !t.muted));
-    if (has) {
-      els.remoteVideo.srcObject = call.remoteVideoStream;
-      els.remoteVideo.muted = true; // Audio plays via #remote-audio (unmuted) for reliable iOS playback!
+    const liveVid = Array.from(call.remoteVideoTracks.values()).filter((t) => t.readyState === "live" && !t.muted);
+    if (liveVid.length > 0) {
+      const tid = liveVid[0].id;
+      if (els.remoteVideo.dataset.trackId !== tid || !els.remoteVideo.srcObject) {
+        els.remoteVideo.srcObject = new MediaStream([liveVid[0]]);
+        els.remoteVideo.dataset.trackId = tid;
+      }
+      els.remoteVideo.muted = true; // Audio plays via #remote-audio (unmuted)!
       els.remoteVideo.play().catch(() => {});
     }
-    els.remoteVideo.classList.toggle("hidden", !has);
-    els.callVoiceStage.classList.toggle("hidden", has);
+    els.remoteVideo.classList.toggle("hidden", liveVid.length === 0);
+    els.callVoiceStage.classList.toggle("hidden", liveVid.length > 0);
   }
 
   function setCallStatus(txt) {
@@ -1511,27 +1652,32 @@
     els.incomingCallModal.classList.add("hidden");
     els.callMiniBar.classList.add("hidden");
     els.callOverlay.classList.remove("hidden");
+    updateMicIndicator("🎤 Mikrofon Hazırlanıyor...", false);
     updateCallUI();
   }
 
   function startCallTimer() {
     if (call.timerInterval) return;
     call.connectedAt = Date.now();
-    const tick = () => setCallStatus(formatDuration((Date.now() - call.connectedAt) / 1000));
+    const tick = () => {
+      const dur = formatDuration((Date.now() - call.connectedAt) / 1000);
+      if (call.mode === "group") {
+        setCallStatus(`${dur} • ${1 + call.groupPeers.size} kişi`);
+      } else {
+        setCallStatus(dur);
+      }
+    };
     tick();
     call.timerInterval = setInterval(tick, 1000);
+    startAudioStatsMonitor();
   }
 
   // ---- 1-TO-1 DM CALL ----
   function createDmPeerConnection() {
     const pc = new RTCPeerConnection(RTC_CONFIG);
     call.pc = pc;
-    call.remoteAudioStream = new MediaStream();
-    call.remoteVideoStream = new MediaStream();
-    els.remoteAudio.srcObject = call.remoteAudioStream;
-    els.remoteAudio.muted = false;
-    els.remoteVideo.srcObject = call.remoteVideoStream;
-    els.remoteVideo.muted = true;
+    call.remoteAudioTracks = new Map();
+    call.remoteVideoTracks = new Map();
 
     attachLocalTracksToPc(pc);
 
@@ -1545,15 +1691,14 @@
       const track = e.track;
       if (!track) return;
       if (track.kind === "audio") {
-        if (!call.remoteAudioStream.getTracks().some((x) => x.id === track.id)) call.remoteAudioStream.addTrack(track);
-        els.remoteAudio.srcObject = call.remoteAudioStream;
-        els.remoteAudio.muted = false;
-        els.remoteAudio.play().catch(() => {});
+        call.remoteAudioTracks.set(track.id, track);
+        applyFreshAudioStream(els.remoteAudio, call.remoteAudioTracks);
+        track.onunmute = () => applyFreshAudioStream(els.remoteAudio, call.remoteAudioTracks);
       } else if (track.kind === "video") {
-        if (!call.remoteVideoStream.getTracks().some((x) => x.id === track.id)) call.remoteVideoStream.addTrack(track);
+        call.remoteVideoTracks.set(track.id, track);
         track.onmute = updateRemoteDmVideoUI;
         track.onunmute = updateRemoteDmVideoUI;
-        track.onended = updateRemoteDmVideoUI;
+        track.onended = () => { call.remoteVideoTracks.delete(track.id); updateRemoteDmVideoUI(); };
         updateRemoteDmVideoUI();
       }
     };
@@ -1562,7 +1707,7 @@
       if (pc.connectionState === "connected" || pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
         call.status = "active";
         if (call.ringTimeout) { clearTimeout(call.ringTimeout); call.ringTimeout = null; }
-        els.remoteAudio.play().catch(() => {});
+        applyFreshAudioStream(els.remoteAudio, call.remoteAudioTracks);
         startCallTimer();
       } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
         if (call.status === "active" || call.status === "connecting") endCall(true);
@@ -1584,9 +1729,7 @@
     if (!state.me || !targetId || call.status !== "idle") return;
     if (!state.onlineIds.has(targetId)) { showToast("Kullanıcı şu an çevrimdışı.", "error"); return; }
 
-    // Unlock audio element synchronously inside click gesture (iOS fix!)
-    els.remoteAudio.muted = false;
-    els.remoteAudio.play().catch(() => {});
+    primeRemoteAudioElements();
 
     call.status = "outgoing";
     call.mode = "dm";
@@ -1620,72 +1763,88 @@
     }, 45000);
   }
 
-  // ---- GROUP MULTI-PARTY CALL (WEBRTC MESH) ----
-  function renderGroupCallGrid() {
-    if (call.mode !== "group") return;
-    const total = 1 + call.groupPeers.size;
-    els.groupCallGrid.className = "group-call-grid" + (total === 1 ? " count-1" : (total === 2 ? " count-2" : ""));
-    els.groupCallGrid.innerHTML = "";
-
-    // Self tile
-    const selfTile = document.createElement("div");
-    selfTile.className = "gc-tile";
-    const hasSelfVid = !!(call.localStream && call.localStream.getVideoTracks().some((t) => t.readyState === "live" && t.enabled) && !call.camOff);
-    if (hasSelfVid) {
-      const v = document.createElement("video");
-      v.autoplay = true; v.playsInline = true; v.muted = true;
-      v.setAttribute("webkit-playsinline", "");
-      if (call.facingMode !== "environment") v.className = "mirror";
-      v.srcObject = new MediaStream(call.localStream.getVideoTracks());
-      selfTile.appendChild(v);
-      v.play().catch(() => {});
-    } else {
-      selfTile.innerHTML = `<div class="gc-tile-avatar"><div class="avatar" style="background:${escapeHtml(state.me.avatarColor || "#00a884")}">${escapeHtml(getInitials(state.me.displayName))}</div></div>`;
+  // ---- STABLE GROUP MULTI-PARTY VIDEO GRID (NO DOM REBUILD FLICKER!) ----
+  function upsertGroupTile(peerKey, displayName, avatarColor, videoTrack, mirror, isMuted) {
+    let tile = els.groupCallGrid.querySelector(`[data-peer-id="${peerKey}"]`);
+    if (!tile) {
+      tile = document.createElement("div");
+      tile.className = "gc-tile";
+      tile.setAttribute("data-peer-id", peerKey);
+      tile.innerHTML = `
+        <video class="hidden" autoplay playsinline webkit-playsinline muted></video>
+        <div class="gc-tile-avatar"><div class="avatar"></div></div>
+        <span class="gc-tile-label"></span>
+      `;
+      els.groupCallGrid.appendChild(tile);
     }
-    const selfLbl = document.createElement("span");
-    selfLbl.className = "gc-tile-label";
-    selfLbl.textContent = `${state.me.displayName} (Sen)${call.micMuted ? " 🔇" : ""}`;
-    selfTile.appendChild(selfLbl);
-    els.groupCallGrid.appendChild(selfTile);
 
-    // Remote peer tiles
+    const vid = tile.querySelector("video");
+    const avWrap = tile.querySelector(".gc-tile-avatar");
+    const av = avWrap.querySelector(".avatar");
+    const lbl = tile.querySelector(".gc-tile-label");
+
+    av.style.background = avatarColor || "#00a884";
+    av.textContent = getInitials(displayName);
+    lbl.textContent = displayName + (isMuted ? " 🔇" : "");
+    vid.classList.toggle("mirror", !!mirror);
+
+    if (videoTrack && videoTrack.readyState === "live" && videoTrack.enabled && !videoTrack.muted) {
+      if (vid.dataset.trackId !== videoTrack.id || !vid.srcObject) {
+        vid.srcObject = new MediaStream([videoTrack]);
+        vid.dataset.trackId = videoTrack.id;
+      }
+      vid.muted = true;
+      vid.play().catch(() => {});
+      vid.classList.remove("hidden");
+      avWrap.classList.add("hidden");
+    } else {
+      if (vid.srcObject) { vid.srcObject = null; vid.dataset.trackId = ""; }
+      vid.classList.add("hidden");
+      avWrap.classList.remove("hidden");
+    }
+  }
+
+  function syncGroupCallGrid() {
+    if (call.mode !== "group") return;
+    const activeKeys = new Set(["self"]);
+    call.groupPeers.forEach((_, peerId) => activeKeys.add(peerId));
+
+    // Remove stale tiles only
+    Array.from(els.groupCallGrid.querySelectorAll(".gc-tile")).forEach((el) => {
+      if (!activeKeys.has(el.getAttribute("data-peer-id"))) el.remove();
+    });
+
+    const total = activeKeys.size;
+    els.groupCallGrid.className = "group-call-grid" + (total === 1 ? " count-1" : (total === 2 ? " count-2" : ""));
+
+    // Update self tile
+    const selfVidTrack = (!call.camOff && call.localStream)
+      ? call.localStream.getVideoTracks().find((t) => t.readyState === "live" && t.enabled)
+      : null;
+    upsertGroupTile("self", `${state.me.displayName} (Sen)`, state.me.avatarColor, selfVidTrack, call.facingMode !== "environment", call.micMuted);
+
+    // Update every remote participant tile in the group simultaneously!
     call.groupPeers.forEach((peerObj, peerId) => {
       const u = state.users.get(peerId) || { displayName: "Katılımcı", avatarColor: "#6366f1" };
-      const tile = document.createElement("div");
-      tile.className = "gc-tile";
-      const vTracks = peerObj.videoStream ? peerObj.videoStream.getVideoTracks().filter((t) => t.readyState === "live" && !t.muted) : [];
-      if (vTracks.length > 0) {
-        const v = document.createElement("video");
-        v.autoplay = true; v.playsInline = true; v.muted = true;
-        v.setAttribute("webkit-playsinline", "");
-        v.srcObject = new MediaStream(vTracks);
-        tile.appendChild(v);
-        v.play().catch(() => {});
-      } else {
-        tile.innerHTML = `<div class="gc-tile-avatar"><div class="avatar" style="background:${escapeHtml(u.avatarColor || "#6366f1")}">${escapeHtml(getInitials(u.displayName))}</div></div>`;
-      }
-      const lbl = document.createElement("span");
-      lbl.className = "gc-tile-label";
-      lbl.textContent = u.displayName;
-      tile.appendChild(lbl);
-      els.groupCallGrid.appendChild(tile);
+      const vTrack = Array.from(peerObj.videoTracks.values()).find((t) => t.readyState === "live" && !t.muted) || null;
+      upsertGroupTile(peerId, u.displayName, u.avatarColor, vTrack, false, false);
     });
   }
 
   function createGroupPeer(peerId) {
     if (call.groupPeers.has(peerId)) return call.groupPeers.get(peerId);
     const pc = new RTCPeerConnection(RTC_CONFIG);
-    const audioStream = new MediaStream();
-    const videoStream = new MediaStream();
+    const audioTracks = new Map();
+    const videoTracks = new Map();
     const audioEl = document.createElement("audio");
     audioEl.autoplay = true;
     audioEl.playsInline = true;
     audioEl.muted = false;
+    audioEl.volume = 1.0;
     audioEl.setAttribute("webkit-playsinline", "");
-    audioEl.srcObject = audioStream;
     els.remoteAudioPool.appendChild(audioEl);
 
-    const peerObj = { pc, audioStream, videoStream, audioEl, pendingIce: [] };
+    const peerObj = { pc, audioTracks, videoTracks, audioEl, pendingIce: [] };
     call.groupPeers.set(peerId, peerObj);
 
     attachLocalTracksToPc(pc);
@@ -1705,20 +1864,26 @@
       const t = e.track;
       if (!t) return;
       if (t.kind === "audio") {
-        if (!audioStream.getTracks().some((x) => x.id === t.id)) audioStream.addTrack(t);
-        audioEl.srcObject = audioStream;
-        audioEl.muted = false;
-        audioEl.play().catch(() => {});
+        audioTracks.set(t.id, t);
+        applyFreshAudioStream(audioEl, audioTracks);
+        t.onunmute = () => applyFreshAudioStream(audioEl, audioTracks);
       } else if (t.kind === "video") {
-        if (!videoStream.getTracks().some((x) => x.id === t.id)) videoStream.addTrack(t);
-        t.onmute = renderGroupCallGrid;
-        t.onunmute = renderGroupCallGrid;
-        t.onended = renderGroupCallGrid;
-        renderGroupCallGrid();
+        videoTracks.set(t.id, t);
+        t.onmute = syncGroupCallGrid;
+        t.onunmute = syncGroupCallGrid;
+        t.onended = () => { videoTracks.delete(t.id); syncGroupCallGrid(); };
+        syncGroupCallGrid();
       }
     };
 
-    renderGroupCallGrid();
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "connected") {
+        applyFreshAudioStream(audioEl, audioTracks);
+        syncGroupCallGrid();
+      }
+    };
+
+    syncGroupCallGrid();
     return peerObj;
   }
 
@@ -1728,7 +1893,7 @@
     try { p.pc.close(); } catch (_) { }
     try { p.audioEl.remove(); } catch (_) { }
     call.groupPeers.delete(peerId);
-    renderGroupCallGrid();
+    syncGroupCallGrid();
   }
 
   async function startOrJoinGroupCall(groupId, callType) {
@@ -1736,9 +1901,7 @@
     const g = state.groups.get(groupId);
     if (!g) return;
 
-    // Unlock audio in user gesture (iOS fix!)
-    els.remoteAudio.muted = false;
-    els.remoteAudio.play().catch(() => {});
+    primeRemoteAudioElements();
 
     call.status = "active";
     call.mode = "group";
@@ -1768,9 +1931,7 @@
 
   async function acceptIncomingCall() {
     if (call.status !== "incoming") return;
-    // Unlock audio synchronously in click gesture (iOS fix!)
-    els.remoteAudio.muted = false;
-    els.remoteAudio.play().catch(() => {});
+    primeRemoteAudioElements();
 
     if (call.mode === "group") {
       const gid = call.groupId;
@@ -1822,17 +1983,21 @@
   function cleanupCall() {
     stopCallTones();
     if (call.timerInterval) { clearInterval(call.timerInterval); call.timerInterval = null; }
+    if (call.statsInterval) { clearInterval(call.statsInterval); call.statsInterval = null; }
     if (call.ringTimeout) { clearTimeout(call.ringTimeout); call.ringTimeout = null; }
     if (call.pc) { try { call.pc.close(); } catch (_) { } call.pc = null; }
     call.groupPeers.forEach((p) => { try { p.pc.close(); } catch (_) { } try { p.audioEl.remove(); } catch (_) { } });
     call.groupPeers.clear();
     if (call.localStream) { call.localStream.getTracks().forEach((t) => t.stop()); call.localStream = null; }
-    call.remoteAudioStream = null; call.remoteVideoStream = null; call.pendingIce = [];
+    call.remoteAudioTracks = new Map(); call.remoteVideoTracks = new Map(); call.pendingIce = [];
     call.status = "idle"; call.mode = "dm"; call.callId = null; call.peerUserId = null; call.groupId = null; call.connectedAt = 0;
 
-    els.remoteVideo.srcObject = null; els.remoteAudio.srcObject = null; els.localVideo.srcObject = null;
+    els.remoteVideo.srcObject = null; els.remoteVideo.dataset.trackId = "";
+    els.remoteAudio.srcObject = null;
+    els.localVideo.srcObject = null; els.localVideo.dataset.trackId = "";
     els.groupCallGrid.innerHTML = ""; els.groupCallGrid.classList.add("hidden");
     els.incomingCallModal.classList.add("hidden"); els.callOverlay.classList.add("hidden"); els.callMiniBar.classList.add("hidden");
+    updateMicIndicator("", false);
     renderChatHeader();
   }
 
@@ -1961,7 +2126,7 @@
             wsSend({ type: "group_webrtc_offer", groupId: evt.groupId, targetUserId: peerId, sdp: offer });
           } catch (_) { }
         }
-        renderGroupCallGrid();
+        syncGroupCallGrid();
         break;
       }
       case "group_call_peer_joined": {
@@ -2038,12 +2203,13 @@
     els.createGroupError.classList.add("hidden");
     renderColorSwatches(els.grpColors, state.selectedGrpColor, (c) => { state.selectedGrpColor = c; });
 
-    const contacts = Array.from(state.users.values()).filter((u) => u.id !== state.me.id && !u.banned && isContact(u.id));
+    // Include ALL visible users (saved contacts + DM partners + existing group mates) so nobody is missed!
+    const candidates = Array.from(state.users.values()).filter((u) => u.id !== state.me.id && !u.banned);
     els.grpMemberPicker.innerHTML = "";
-    if (contacts.length === 0) {
+    if (candidates.length === 0) {
       els.grpMemberPicker.innerHTML = `<div class="m-row-sub">Henüz kişi eklemedin; grubu şimdi kurup sonradan da üye ekleyebilirsin.</div>`;
     } else {
-      contacts.forEach((u) => {
+      candidates.forEach((u) => {
         const lbl = document.createElement("label");
         lbl.className = "picker-row";
         lbl.innerHTML = `<input type="checkbox" value="${escapeHtml(u.id)}" /><span><strong>${escapeHtml(u.displayName)}</strong> (@${escapeHtml(u.username)})</span>`;
@@ -2093,6 +2259,8 @@
     document.querySelectorAll("[data-mtab]").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.getAttribute("data-mtab"))));
 
     els.btnOpenCreateGroup.addEventListener("click", openCreateGroupModal);
+    els.btnBarCreateGroup.addEventListener("click", openCreateGroupModal);
+    els.btnBarAddContact.addEventListener("click", openAddContactModal);
     els.btnCloseCreateGroup.addEventListener("click", () => els.createGroupModal.classList.add("hidden"));
     els.createGroupModal.addEventListener("click", (e) => { if (e.target === els.createGroupModal) els.createGroupModal.classList.add("hidden"); });
 
@@ -2284,6 +2452,7 @@
       } catch (_) { showToast("Kamera açılamadı.", "error"); }
     });
     els.btnCallFlip.addEventListener("click", flipCamera);
+    els.btnCallAudioFix.addEventListener("click", () => refreshCallAudioAndMic(false));
     els.btnCallMinimize.addEventListener("click", () => { els.callOverlay.classList.add("hidden"); els.callMiniBar.classList.remove("hidden"); });
     els.btnCallExpand.addEventListener("click", () => { els.callMiniBar.classList.add("hidden"); els.callOverlay.classList.remove("hidden"); });
 

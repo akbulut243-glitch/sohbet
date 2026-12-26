@@ -80,6 +80,25 @@ function configureIos() {
 
   fs.writeFileSync(plistPath, plist, "utf8");
   console.log("[ios] Kamera, mikrofon ve galeri izinleri Info.plist dosyasina eklendi.");
+
+  // Configure native iOS AVAudioSession for WebRTC microphone + loudspeaker in WKWebView!
+  const appDelegatePath = path.join(rootDir, "ios", "App", "App", "AppDelegate.swift");
+  if (fs.existsSync(appDelegatePath)) {
+    let swift = fs.readFileSync(appDelegatePath, "utf8");
+    if (!swift.includes("import AVFoundation")) {
+      swift = swift.replace("import UIKit", "import UIKit\nimport AVFoundation");
+    }
+    if (!swift.includes("AVAudioSession.sharedInstance()")) {
+      const audioSetup =
+        "        let audioSession = AVAudioSession.sharedInstance()\n" +
+        "        try? audioSession.setCategory(.playAndRecord, mode: .videoChat, options: [.defaultToSpeaker, .allowBluetooth])\n" +
+        "        try? audioSession.setActive(true)\n" +
+        "        return true";
+      swift = swift.replace("return true", audioSetup);
+    }
+    fs.writeFileSync(appDelegatePath, swift, "utf8");
+    console.log("[ios] AVAudioSession (.playAndRecord + .videoChat + .defaultToSpeaker) AppDelegate.swift dosyasina eklendi.");
+  }
 }
 
 configureServerUrl();
