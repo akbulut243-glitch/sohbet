@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: sohbet-uygulamasi
+    name: sohbet-mobil
     runtime: node
     plan: free
     buildCommand: npm install --omit=dev

@@ -440,6 +440,9 @@ namespace SohbetApp
             res.ContentType = "application/json; charset=utf-8";
             res.ContentLength64 = bytes.Length;
             res.Headers["Cache-Control"] = "no-store";
+            res.Headers["Access-Control-Allow-Origin"] = "*";
+            res.Headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization";
+            res.Headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS";
             await res.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
             res.OutputStream.Close();
         }
@@ -569,6 +572,16 @@ namespace SohbetApp
             bool serverError = false;
             try
             {
+                if (method == "OPTIONS")
+                {
+                    res.StatusCode = 204;
+                    res.Headers["Access-Control-Allow-Origin"] = "*";
+                    res.Headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization";
+                    res.Headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS";
+                    res.Close();
+                    return;
+                }
+
                 if (path == "/ws" && req.IsWebSocketRequest)
                 {
                     await HandleWebSocket(ctx).ConfigureAwait(false);

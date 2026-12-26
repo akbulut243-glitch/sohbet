@@ -1,0 +1,19 @@
+{
+  "name": "Sohbet — Mobil Mesajlaşma",
+  "short_name": "Sohbet",
+  "description": "WhatsApp tarzı özel mesajlaşma, sesli ve görüntülü arama mobil uygulaması",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b141a",
+  "theme_color": "#111b21",
+  "lang": "tr",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

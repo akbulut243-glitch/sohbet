@@ -1,16 +1,27 @@
 {
-  "name": "sohbet-uygulamasi",
+  "name": "sohbet-mobil",
   "version": "1.0.0",
-  "description": "Kayıt/giriş ve gerçek zamanlı özel mesajlaşma (DM) destekli modern web sohbet uygulaması",
+  "description": "WhatsApp tarzı özel mesajlaşma, sesli ve görüntülü arama mobil uygulaması (PWA + Capacitor Android/iOS)",
   "main": "server.js",
   "engines": {
     "node": ">=18.0.0"
   },
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "cap:sync": "npx cap sync",
+    "android:add": "npx cap add android",
+    "android:open": "npx cap open android",
+    "ios:add": "npx cap add ios",
+    "ios:open": "npx cap open ios"
   },
   "dependencies": {
     "pg": "^8.13.1",
     "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/cli": "^6.2.0",
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/ios": "^6.2.0"
   }
 }

@@ -2,21 +2,20 @@
   "use strict";
 
   const AVATAR_COLORS = [
-    "#6366f1", "#ec4899", "#10b981", "#f59e0b",
+    "#00a884", "#6366f1", "#ec4899", "#f59e0b",
     "#3b82f6", "#8b5cf6", "#14b8a6", "#ef4444"
   ];
 
   const EMOJIS = [
-    "😀", "😂", "🥰", "😎", "🤔", "😢", "😡", "🥳",
-    "👍", "👎", "👏", "🙌", "🔥", "❤️", "✨", "🎉",
-    "💯", "🤝", "🙏", "💪", "👀", "☕", "🚀", "💻",
-    "🎵", "📸", "🌟", "🌈", "⚡", "🍀", "🍕", "🏆",
-    "😅", "😍", "🤗", "😴", "🤯", "🤩", "😇", "🫡"
+    "😀", "😂", "🥰", "😎", "🤔", "😢", "🥳", "❤️",
+    "👍", "👏", "🙌", "🔥", "✨", "🎉", "💯", "🙏",
+    "💪", "👀", "☕", "🚀", "📸", "🌟", "🍕", "🏆"
   ];
 
   const isMultiTab = new URLSearchParams(window.location.search).get("multi") === "1";
 
   const state = {
+    serverUrl: (localStorage.getItem("sohbet_server_url") || "").replace(/\/+$/, ""),
     token: null,
     me: null,
     users: new Map(),
@@ -24,22 +23,16 @@
     conversations: new Map(),
     messages: new Map(),
     typing: new Map(),
-    activeView: "chat",         // "chat" | "account" | "admin"
+    activeTab: "chats",       // chats | contacts | calls | account | admin
     activeConvId: null,
-    infoPanelOpen: window.innerWidth >= 1120,
-    sidebarTab: "chats",
-    sidebarQuery: "",
-    msgSearchQuery: "",
-    accountTab: "profile",
-    adminFilter: "all",
-    adminSearch: "",
-    adminUsers: [],
+    searchQuery: "",
     soundEnabled: localStorage.getItem("sohbet_sound") !== "off",
     theme: localStorage.getItem("sohbet_theme") || "dark",
     selectedRegColor: AVATAR_COLORS[0],
     selectedAccColor: AVATAR_COLORS[0],
-    selectedAdmColor: AVATAR_COLORS[2],
+    selectedAdmColor: AVATAR_COLORS[1],
     pendingImageData: "",
+    deferredInstallPrompt: null,
     ws: null,
     wsReconnectDelay: 1000,
     wsReconnectTimer: null,
@@ -53,6 +46,9 @@
   const els = {
     authView: $("auth-view"),
     appView: $("app-view"),
+    chatScreen: $("chat-screen"),
+    infoSheet: $("info-sheet"),
+    infoSheetBody: $("info-sheet-body"),
     multiTabBadge: $("multi-tab-badge"),
     tabLogin: $("tab-login"),
     tabRegister: $("tab-register"),
@@ -66,71 +62,50 @@
     regUsername: $("reg-username"),
     regPassword: $("reg-password"),
     regColors: $("reg-colors"),
+    serverUrlInput: $("server-url-input"),
+    btnSaveServerUrl: $("btn-save-server-url"),
 
-    meAvatar: $("me-avatar"),
-    meName: $("me-name"),
+    installBanner: $("install-banner"),
+    btnPwaInstall: $("btn-pwa-install"),
+    btnPwaDismiss: $("btn-pwa-dismiss"),
+    connBanner: $("conn-banner"),
+    topbarTitle: $("topbar-title"),
     meRoleBadge: $("me-role-badge"),
-    meHandle: $("me-handle"),
-    btnOpenProfile: $("btn-open-profile"),
+    btnToggleSearch: $("btn-toggle-search"),
+    topbarSearchWrap: $("topbar-search-wrap"),
+    sidebarSearch: $("sidebar-search-input"),
+    btnCloseSearch: $("btn-close-search"),
     btnSecondAccount: $("btn-second-account"),
-    btnSound: $("btn-sound"),
-    iconSoundOn: $("icon-sound-on"),
-    iconSoundOff: $("icon-sound-off"),
     btnTheme: $("btn-theme"),
     iconSun: $("icon-sun"),
     iconMoon: $("icon-moon"),
     btnLogout: $("btn-logout"),
-    panelNav: $("panel-nav"),
-    navChat: $("nav-chat"),
-    navAccount: $("nav-account"),
-    navAdmin: $("nav-admin"),
-    connBanner: $("conn-banner"),
-    sidebarSearch: $("sidebar-search-input"),
-    btnOpenAddContact: $("btn-open-add-contact"),
-    stabChats: $("stab-chats"),
-    stabPeople: $("stab-people"),
-    badgeTotalUnread: $("badge-total-unread"),
-    badgeOnlineCount: $("badge-online-count"),
-    sidebarList: $("sidebar-list"),
 
-    chatEmpty: $("chat-empty"),
-    chatStage: $("chat-stage"),
-    chatActive: $("chat-active"),
-    emptyMyHandle: $("empty-my-handle"),
+    meAvatar: $("me-avatar"),
+    meName: $("me-name"),
+    meHandle: $("me-handle"),
     btnCopyMyHandle: $("btn-copy-my-handle"),
-    btnEmptyAddContact: $("btn-empty-add-contact"),
-    btnEmptyAccount: $("btn-empty-account"),
-    btnEmptyPeople: $("btn-empty-people"),
 
-    addContactModal: $("add-contact-modal"),
-    btnCloseAddContact: $("btn-close-add-contact"),
-    btnCancelAddContact: $("btn-cancel-add-contact"),
-    addContactForm: $("add-contact-form"),
-    addContactUsername: $("add-contact-username"),
-    addContactError: $("add-contact-error"),
-    modalMyHandle: $("modal-my-handle"),
-    btnModalCopyHandle: $("btn-modal-copy-handle"),
-    btnMobileBack: $("btn-mobile-back"),
+    chatsList: $("chats-list"),
+    contactsList: $("contacts-list"),
+    callsList: $("calls-list"),
+    fabAddContact: $("fab-add-contact"),
+    badgeTotalUnread: $("badge-total-unread"),
+    bnavAccount: $("bnav-account"),
+    bnavAdmin: $("bnav-admin"),
+
+    btnChatBack: $("btn-chat-back"),
+    btnChatInfo: $("btn-chat-info"),
+    btnInfoBack: $("btn-info-back"),
     chatAvatar: $("chat-avatar"),
     chatTitle: $("chat-title"),
     chatSubtitle: $("chat-subtitle"),
-    dmCallActions: $("dm-call-actions"),
     btnVideoCall: $("btn-video-call"),
     btnVoiceCall: $("btn-voice-call"),
-    btnMsgSearch: $("btn-msg-search"),
-    msgSearchWrap: $("msg-search-wrap"),
-    msgSearchInput: $("msg-search-input"),
-    btnMsgSearchClose: $("btn-msg-search-close"),
-    btnToggleInfo: $("btn-toggle-info"),
-    infoPanel: $("info-panel"),
-    infoPanelTitle: $("info-panel-title"),
-    infoPanelBody: $("info-panel-body"),
-    btnCloseInfo: $("btn-close-info"),
     messagesContainer: $("messages-container"),
     messagesList: $("messages-list"),
     typingBar: $("typing-bar"),
     typingText: $("typing-text"),
-
     imagePreviewBar: $("image-preview-bar"),
     imagePreviewThumb: $("image-preview-thumb"),
     imagePreviewName: $("image-preview-name"),
@@ -142,26 +117,15 @@
     btnEmoji: $("btn-emoji"),
     messageInput: $("message-input"),
 
-    // Account Panel
-    accountPanel: $("account-panel"),
-    btnAccountMobileBack: $("btn-account-mobile-back"),
-    btnAccountBackChat: $("btn-account-back-chat"),
+    // Account Tab
     accStatSent: $("acc-stat-sent"),
     accStatRecv: $("acc-stat-recv"),
     accStatDms: $("acc-stat-dms"),
     accStatSessions: $("acc-stat-sessions"),
-    accPreviewAvatar: $("acc-preview-avatar"),
-    accPreviewName: $("acc-preview-name"),
-    accPreviewMeta: $("acc-preview-meta"),
     accountProfileForm: $("account-profile-form"),
     accDisplayName: $("acc-displayname"),
     accBio: $("acc-bio"),
     accColors: $("acc-colors"),
-    accBtnTheme: $("acc-btn-theme"),
-    accBtnSound: $("acc-btn-sound"),
-    accBtnSecond: $("acc-btn-second"),
-    accJoinedText: $("acc-joined-text"),
-    accRolePill: $("acc-role-pill"),
     accountPasswordForm: $("account-password-form"),
     pwdCurrent: $("pwd-current"),
     pwdNew: $("pwd-new"),
@@ -169,42 +133,39 @@
     btnRevokeOtherSessions: $("btn-revoke-other-sessions"),
     sessionsList: $("sessions-list"),
     blockedList: $("blocked-list"),
+    accBtnSound: $("acc-btn-sound"),
 
-    // Admin Panel
-    adminPanel: $("admin-panel"),
-    btnAdminMobileBack: $("btn-admin-mobile-back"),
-    btnAdminAddUser: $("btn-admin-add-user"),
-    btnAdminRefresh: $("btn-admin-refresh"),
-    btnAdminBackChat: $("btn-admin-back-chat"),
+    // Admin Tab
     admStatUsers: $("adm-stat-users"),
     admStatOnline: $("adm-stat-online"),
     admStatBanned: $("adm-stat-banned"),
     admStatMessages: $("adm-stat-messages"),
-    admStatMsgSub: $("adm-stat-msg-sub"),
-    adminSearchInput: $("admin-search-input"),
-    adminUsersTbody: $("admin-users-tbody"),
+    btnAdminAddUser: $("btn-admin-add-user"),
+    btnAdminRefresh: $("btn-admin-refresh"),
+    adminUsersList: $("admin-users-list"),
 
-    // Admin Add User Modal
+    // Modals
+    addContactModal: $("add-contact-modal"),
+    btnCloseAddContact: $("btn-close-add-contact"),
+    addContactForm: $("add-contact-form"),
+    addContactUsername: $("add-contact-username"),
+    addContactError: $("add-contact-error"),
+    modalMyHandle: $("modal-my-handle"),
+    btnModalCopyHandle: $("btn-modal-copy-handle"),
+
     adminAddModal: $("admin-add-modal"),
     btnCloseAdminAdd: $("btn-close-admin-add"),
-    btnCancelAdminAdd: $("btn-cancel-admin-add"),
     adminAddForm: $("admin-add-form"),
     admNewDisplayName: $("adm-new-displayname"),
     admNewUsername: $("adm-new-username"),
     admNewPassword: $("adm-new-password"),
-    admNewRole: $("adm-new-role"),
     admNewColors: $("adm-new-colors"),
-
-    lightboxModal: $("lightbox-modal"),
-    lightboxImg: $("lightbox-img"),
-    btnCloseLightbox: $("btn-close-lightbox"),
 
     // Call UI
     callMiniBar: $("call-mini-bar"),
+    btnCallExpand: $("btn-call-expand"),
     callMiniTitle: $("call-mini-title"),
     callMiniTimer: $("call-mini-timer"),
-    btnCallExpand: $("btn-call-expand"),
-    btnCallMiniExpand: $("btn-call-mini-expand"),
     btnCallMiniHangup: $("btn-call-mini-hangup"),
     incomingCallModal: $("incoming-call-modal"),
     incomingCallAvatar: $("incoming-call-avatar"),
@@ -216,6 +177,7 @@
     callTopName: $("call-top-name"),
     callTopStatus: $("call-top-status"),
     btnCallMinimize: $("btn-call-minimize"),
+    btnCallFlip: $("btn-call-flip"),
     remoteVideo: $("remote-video"),
     remoteAudio: $("remote-audio"),
     localVideo: $("local-video"),
@@ -229,112 +191,92 @@
     btnCallCam: $("btn-call-cam"),
     iconCamOn: $("icon-cam-on"),
     iconCamOff: $("icon-cam-off"),
-    btnCallScreen: $("btn-call-screen"),
     btnCallHangup: $("btn-call-hangup"),
 
+    lightboxModal: $("lightbox-modal"),
+    lightboxImg: $("lightbox-img"),
+    btnCloseLightbox: $("btn-close-lightbox"),
     toastContainer: $("toast-container")
   };
 
-  // ================= STORAGE HELPERS =================
-  function loadStoredToken() {
-    if (isMultiTab) return sessionStorage.getItem("sohbet_token");
-    return sessionStorage.getItem("sohbet_token") || localStorage.getItem("sohbet_token");
+  // ================= BASE URL & STORAGE =================
+  function getApiUrl(path) {
+    return (state.serverUrl || "") + path;
   }
 
-  function saveStoredToken(token, remember) {
-    if (isMultiTab || !remember) {
-      sessionStorage.setItem("sohbet_token", token);
-    } else {
-      localStorage.setItem("sohbet_token", token);
-      sessionStorage.removeItem("sohbet_token");
+  function getWsUrl(token) {
+    if (state.serverUrl) {
+      const u = new URL(state.serverUrl);
+      const proto = u.protocol === "https:" ? "wss:" : "ws:";
+      return `${proto}//${u.host}/ws?token=${encodeURIComponent(token)}`;
     }
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${location.host}/ws?token=${encodeURIComponent(token)}`;
   }
 
+  function loadStoredToken() {
+    if (isMultiTab) return sessionStorage.getItem("sohbet_mobil_token");
+    return sessionStorage.getItem("sohbet_mobil_token") || localStorage.getItem("sohbet_mobil_token");
+  }
+  function saveStoredToken(token, remember) {
+    if (isMultiTab || !remember) sessionStorage.setItem("sohbet_mobil_token", token);
+    else { localStorage.setItem("sohbet_mobil_token", token); sessionStorage.removeItem("sohbet_mobil_token"); }
+  }
   function clearStoredToken() {
-    sessionStorage.removeItem("sohbet_token");
-    if (!isMultiTab) localStorage.removeItem("sohbet_token");
+    sessionStorage.removeItem("sohbet_mobil_token");
+    if (!isMultiTab) localStorage.removeItem("sohbet_mobil_token");
   }
 
   // ================= UTILITIES =================
   function escapeHtml(str) {
     return String(str || "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 
   function formatMessageText(text) {
-    const safe = escapeHtml(text);
-    return safe.replace(/(https?:\/\/[^\s<]+)/g, (url) => {
-      return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`;
-    });
+    return escapeHtml(text).replace(/(https?:\/\/[^\s<]+)/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
   }
 
   function getInitials(name) {
     const clean = (name || "?").trim();
     const parts = clean.split(/\s+/).filter(Boolean);
-    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-    return clean.slice(0, 2).toUpperCase();
+    return parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : clean.slice(0, 2).toUpperCase();
   }
 
-  function makeDmId(u1, u2) {
-    return u1 <= u2 ? `dm:${u1}:${u2}` : `dm:${u2}:${u1}`;
-  }
-
+  function makeDmId(u1, u2) { return u1 <= u2 ? `dm:${u1}:${u2}` : `dm:${u2}:${u1}`; }
   function getOtherUserId(convId) {
     if (!convId || !convId.startsWith("dm:") || !state.me) return null;
-    const parts = convId.split(":");
-    if (parts.length !== 3) return null;
-    return parts[1] === state.me.id ? parts[2] : parts[1];
+    const p = convId.split(":");
+    return p.length === 3 ? (p[1] === state.me.id ? p[2] : p[1]) : null;
   }
 
-  function formatTime(ms) {
+  function isContact(id) { return !!(state.me && Array.isArray(state.me.contactIds) && state.me.contactIds.includes(id)); }
+  function isBlocked(id) { return !!(state.me && Array.isArray(state.me.blockedUserIds) && state.me.blockedUserIds.includes(id)); }
+
+  function formatTime(ms) { return ms ? new Date(ms).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : ""; }
+  function formatDateTime(ms) { return ms ? new Date(ms).toLocaleString("tr-TR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—"; }
+  function formatRelativeTime(ms) {
     if (!ms) return "";
-    return new Date(ms).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
-  }
-
-  function formatDateTime(ms) {
-    if (!ms) return "—";
-    return new Date(ms).toLocaleString("tr-TR", {
-      day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"
-    });
-  }
-
-  function formatDateShort(ms) {
-    if (!ms) return "—";
-    return new Date(ms).toLocaleDateString("tr-TR", { day: "numeric", month: "short", year: "numeric" });
-  }
-
-  function formatRelativeListTime(ms) {
-    if (!ms) return "";
-    const d = new Date(ms);
-    const now = new Date();
+    const d = new Date(ms), now = new Date();
     if (d.toDateString() === now.toDateString()) return formatTime(ms);
-    const yesterday = new Date(now);
-    yesterday.setDate(now.getDate() - 1);
-    if (d.toDateString() === yesterday.toDateString()) return "Dün";
+    const y = new Date(now); y.setDate(now.getDate() - 1);
+    if (d.toDateString() === y.toDateString()) return "Dün";
     return d.toLocaleDateString("tr-TR", { day: "2-digit", month: "2-digit" });
   }
-
   function formatDateHeader(ms) {
-    const d = new Date(ms);
-    const now = new Date();
+    const d = new Date(ms), now = new Date();
     if (d.toDateString() === now.toDateString()) return "Bugün";
-    const yesterday = new Date(now);
-    yesterday.setDate(now.getDate() - 1);
-    if (d.toDateString() === yesterday.toDateString()) return "Dün";
+    const y = new Date(now); y.setDate(now.getDate() - 1);
+    if (d.toDateString() === y.toDateString()) return "Dün";
     return d.toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: "numeric" });
   }
-
   function formatLastSeen(ms) {
     if (!ms) return "Çevrimdışı";
-    if (Date.now() - ms < 60000) return "Az önce görüldü";
-    const d = new Date(ms);
-    const now = new Date();
-    if (d.toDateString() === now.toDateString()) return `Son görülme: bugün ${formatTime(ms)}`;
-    return `Son görülme: ${d.toLocaleDateString("tr-TR", { day: "numeric", month: "short" })} ${formatTime(ms)}`;
+    if (Date.now() - ms < 60000) return "az önce görüldü";
+    const d = new Date(ms), now = new Date();
+    if (d.toDateString() === now.toDateString()) return `son görülme ${formatTime(ms)}`;
+    return `son görülme ${d.toLocaleDateString("tr-TR", { day: "numeric", month: "short" })}`;
   }
 
   function showToast(message, type) {
@@ -342,52 +284,33 @@
     div.className = "toast" + (type ? " " + type : "");
     div.textContent = message;
     els.toastContainer.appendChild(div);
-    setTimeout(() => {
-      div.style.opacity = "0";
-      div.style.transition = "opacity 0.25s";
-      setTimeout(() => div.remove(), 260);
-    }, 3400);
+    setTimeout(() => { div.style.opacity = "0"; div.style.transition = "opacity 0.25s"; setTimeout(() => div.remove(), 260); }, 3000);
   }
 
   function playNotificationSound() {
     if (!state.soundEnabled) return;
     try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC(), osc = ctx.createOscillator(), gain = ctx.createGain();
       osc.type = "sine";
       osc.frequency.setValueAtTime(587.33, ctx.currentTime);
       osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.09);
       gain.gain.setValueAtTime(0.08, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.23);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(); osc.stop(ctx.currentTime + 0.23);
     } catch (_) { }
-  }
-
-  function isBlocked(userId) {
-    return !!(state.me && Array.isArray(state.me.blockedUserIds) && state.me.blockedUserIds.includes(userId));
-  }
-
-  function isContact(userId) {
-    return !!(state.me && Array.isArray(state.me.contactIds) && state.me.contactIds.includes(userId));
   }
 
   function copyMyHandle() {
     if (!state.me) return;
-    const handle = "@" + state.me.username;
+    const h = "@" + state.me.username;
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(handle).then(() => showToast("Kullanıcı adın kopyalandı: " + handle, "success")).catch(() => showToast(handle));
-    } else {
-      showToast("Kullanıcı adın: " + handle);
-    }
+      navigator.clipboard.writeText(h).then(() => showToast("Kopyalandı: " + h, "success")).catch(() => showToast(h));
+    } else showToast(h);
   }
 
-  // ================= API CLIENT =================
   async function api(path, options) {
     const opts = Object.assign({ method: "GET", headers: {} }, options || {});
     if (state.token) opts.headers["Authorization"] = "Bearer " + state.token;
@@ -395,7 +318,7 @@
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(opts.body);
     }
-    const res = await fetch(path, opts);
+    const res = await fetch(getApiUrl(path), opts);
     let data = {};
     try { data = await res.json(); } catch (_) { }
     if (!res.ok) {
@@ -406,153 +329,110 @@
     return data;
   }
 
-  // ================= THEME & SOUND =================
   function applyTheme(theme) {
     state.theme = theme;
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("sohbet_theme", theme);
     els.iconSun.classList.toggle("hidden", theme === "light");
     els.iconMoon.classList.toggle("hidden", theme === "dark");
-    if (els.accBtnTheme) {
-      els.accBtnTheme.textContent = theme === "dark" ? "Açık Temaya Geç" : "Koyu Temaya Geç";
-    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute("content", theme === "dark" ? "#111b21" : "#ffffff");
   }
 
-  function applySoundUI() {
-    els.iconSoundOn.classList.toggle("hidden", !state.soundEnabled);
-    els.iconSoundOff.classList.toggle("hidden", state.soundEnabled);
-    if (els.accBtnSound) {
-      els.accBtnSound.textContent = state.soundEnabled ? "Açık (Kapat)" : "Kapalı (Aç)";
-    }
-  }
-
-  function renderColorSwatches(container, selectedColor, onSelect) {
+  function renderColorSwatches(container, selected, onSelect) {
     container.innerHTML = "";
     AVATAR_COLORS.forEach((c) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "swatch" + (c.toLowerCase() === (selectedColor || "").toLowerCase() ? " selected" : "");
-      btn.style.background = c;
-      btn.title = c;
-      btn.addEventListener("click", () => {
-        onSelect(c);
-        renderColorSwatches(container, c, onSelect);
-      });
-      container.appendChild(btn);
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "swatch" + (c.toLowerCase() === (selected || "").toLowerCase() ? " selected" : "");
+      b.style.background = c;
+      b.addEventListener("click", () => { onSelect(c); renderColorSwatches(container, c, onSelect); });
+      container.appendChild(b);
     });
   }
 
-  // ================= VIEW SWITCHING (CHAT / ACCOUNT / ADMIN) =================
-  function switchMainView(view) {
+  // ================= NAVIGATION (MOBILE TABS & SCREENS) =================
+  const TAB_TITLES = {
+    chats: "Sohbet",
+    contacts: "Kişilerim",
+    calls: "Aramalar",
+    account: "Kullanıcı Paneli",
+    admin: "Yönetim Paneli"
+  };
+
+  function switchTab(tab) {
     const isAdmin = !!(state.me && state.me.role === "admin");
-    if ((view === "admin" || view === "account") && !isAdmin) {
-      showToast("Bu panele yalnızca hesap sahibi (yönetici) erişebilir.", "error");
-      return;
-    }
-    state.activeView = view;
+    if ((tab === "account" || tab === "admin") && !isAdmin) return;
+    state.activeTab = tab;
+    els.topbarTitle.textContent = TAB_TITLES[tab] || "Sohbet";
 
-    els.navChat.classList.toggle("active", view === "chat");
-    els.navAccount.classList.toggle("active", view === "account");
-    els.navAdmin.classList.toggle("active", view === "admin");
+    document.querySelectorAll("[data-mtab]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-mtab") === tab);
+    });
+    ["chats", "contacts", "calls", "account", "admin"].forEach((t) => {
+      $("tabview-" + t).classList.toggle("hidden", t !== tab);
+    });
 
-    els.chatEmpty.classList.add("hidden");
-    els.chatStage.classList.add("hidden");
-    els.accountPanel.classList.add("hidden");
-    els.adminPanel.classList.add("hidden");
+    els.fabAddContact.classList.toggle("hidden", tab !== "chats" && tab !== "contacts");
 
-    if (view === "chat") {
-      if (state.activeConvId) {
-        els.chatStage.classList.remove("hidden");
-        els.appView.classList.add("mobile-main-open");
-      } else {
-        els.chatEmpty.classList.remove("hidden");
-        els.appView.classList.remove("mobile-main-open");
-      }
-    } else if (view === "account") {
-      els.accountPanel.classList.remove("hidden");
-      els.appView.classList.add("mobile-main-open");
-      loadAccountPanel();
-    } else if (view === "admin") {
-      els.adminPanel.classList.remove("hidden");
-      els.appView.classList.add("mobile-main-open");
-      loadAdminPanel();
-    }
+    if (tab === "chats") renderChatsList();
+    else if (tab === "contacts") renderContactsList();
+    else if (tab === "calls") renderCallsList();
+    else if (tab === "account") loadAccountPanel();
+    else if (tab === "admin") loadAdminPanel();
   }
 
-  function applyInfoPanelVisibility() {
-    els.infoPanel.classList.toggle("hidden", !state.infoPanelOpen);
-    els.btnToggleInfo.classList.toggle("active-toggle", state.infoPanelOpen);
+  function closeChatScreen() {
+    if (state.isCurrentlyTyping && state.activeConvId) sendTyping(false);
+    state.activeConvId = null;
+    els.infoSheet.classList.add("hidden");
+    els.chatScreen.classList.add("hidden");
+    els.emojiPopover.classList.add("hidden");
+    renderChatsList();
   }
 
-  // ================= AUTH FLOW =================
+  // ================= AUTH =================
   function showAuthError(msg) {
-    if (!msg) {
-      els.authError.classList.add("hidden");
-      els.authError.textContent = "";
-      return;
-    }
-    els.authError.textContent = msg;
-    els.authError.classList.remove("hidden");
-  }
-
-  function switchAuthTab(mode) {
-    showAuthError("");
-    const isLogin = mode === "login";
-    els.tabLogin.classList.toggle("active", isLogin);
-    els.tabRegister.classList.toggle("active", !isLogin);
-    els.loginForm.classList.toggle("hidden", !isLogin);
-    els.registerForm.classList.toggle("hidden", isLogin);
+    els.authError.textContent = msg || "";
+    els.authError.classList.toggle("hidden", !msg);
   }
 
   function showAuthView() {
-    if (typeof call !== "undefined" && call.status !== "idle") {
-      endCall(true);
-    }
+    if (call.status !== "idle") endCall(true);
     disconnectWebSocket();
     state.me = null;
     state.activeConvId = null;
-    state.activeView = "chat";
+    els.chatScreen.classList.add("hidden");
+    els.infoSheet.classList.add("hidden");
     els.appView.classList.add("hidden");
     els.authView.classList.remove("hidden");
-    document.title = "Sohbet — Giriş";
   }
 
   async function enterApp() {
     els.authView.classList.add("hidden");
     els.appView.classList.remove("hidden");
     renderMeHeader();
-    applyInfoPanelVisibility();
-    switchMainView("chat");
     await loadInitialData();
+    switchTab("chats");
     connectWebSocket();
   }
 
   async function loadInitialData() {
-    const [usersRes, convsRes] = await Promise.all([
-      api("/api/users"),
-      api("/api/conversations")
-    ]);
-
+    const [usersRes, convsRes] = await Promise.all([api("/api/users"), api("/api/conversations")]);
     state.users.clear();
     (usersRes.users || []).forEach((u) => {
       state.users.set(u.id, u);
-      if (state.me && u.id === state.me.id) {
-        state.me = Object.assign({}, state.me, u);
-      }
+      if (state.me && u.id === state.me.id) state.me = Object.assign({}, state.me, u);
     });
     state.onlineIds = new Set(usersRes.onlineUserIds || []);
-
     state.conversations.clear();
     (convsRes.conversations || []).forEach((c) => {
-      state.conversations.set(c.conversationId, {
-        lastMessage: c.lastMessage,
-        unreadCount: c.unreadCount || 0
-      });
+      state.conversations.set(c.conversationId, { lastMessage: c.lastMessage, unreadCount: c.unreadCount || 0 });
     });
-
     renderMeHeader();
-    renderSidebar();
-    updateDocumentTitle();
+    renderChatsList();
+    renderContactsList();
+    updateUnreadBadge();
   }
 
   // ================= WEBSOCKET =================
@@ -565,10 +445,7 @@
   function connectWebSocket() {
     if (!state.token) return;
     disconnectWebSocket();
-
-    const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${proto}//${location.host}/ws?token=${encodeURIComponent(state.token)}`;
-    const ws = new WebSocket(url);
+    const ws = new WebSocket(getWsUrl(state.token));
     state.ws = ws;
 
     ws.onopen = () => {
@@ -578,9 +455,7 @@
       if (state.activeConvId) wsSend({ type: "mark_read", conversationId: state.activeConvId });
     };
 
-    ws.onmessage = (ev) => {
-      try { handleWsEvent(JSON.parse(ev.data)); } catch (_) { }
-    };
+    ws.onmessage = (ev) => { try { handleWsEvent(JSON.parse(ev.data)); } catch (_) { } };
 
     ws.onclose = () => {
       if (state.wsPingTimer) { clearInterval(state.wsPingTimer); state.wsPingTimer = null; }
@@ -592,7 +467,6 @@
         }, state.wsReconnectDelay);
       }
     };
-
     ws.onerror = () => { try { ws.close(); } catch (_) { } };
   }
 
@@ -606,134 +480,96 @@
 
   function handleWsEvent(evt) {
     switch (evt.type) {
-      case "connected": {
+      case "connected":
         state.onlineIds = new Set(evt.onlineUserIds || []);
         state.users.forEach((u) => { u.online = state.onlineIds.has(u.id); });
-        renderSidebar();
-        renderActiveChatHeader();
-        renderInfoPanel();
+        renderChatsList(); renderContactsList(); renderChatHeader();
         break;
-      }
-      case "presence": {
+      case "presence":
         if (evt.online) state.onlineIds.add(evt.userId);
         else state.onlineIds.delete(evt.userId);
-        const u = state.users.get(evt.userId);
-        if (u) {
+        if (state.users.has(evt.userId)) {
+          const u = state.users.get(evt.userId);
           u.online = !!evt.online;
           if (evt.lastSeen) u.lastSeen = evt.lastSeen;
         }
-        renderSidebar();
-        renderActiveChatHeader();
-        renderInfoPanel();
-        if (state.activeView === "admin") loadAdminPanel();
+        renderChatsList(); renderContactsList(); renderChatHeader();
         break;
-      }
-      case "user_registered": {
-        if (state.activeView === "admin") loadAdminPanel();
+      case "user_registered":
+        if (state.activeTab === "admin") loadAdminPanel();
         break;
-      }
-      case "user_updated": {
+      case "user_updated":
         if (evt.user) {
-          if (state.users.has(evt.user.id)) {
-            const prev = state.users.get(evt.user.id);
-            state.users.set(evt.user.id, Object.assign({}, prev, evt.user));
-          }
+          if (state.users.has(evt.user.id)) state.users.set(evt.user.id, Object.assign({}, state.users.get(evt.user.id), evt.user));
           if (state.me && evt.user.id === state.me.id) {
-            const keepBlocked = state.me.blockedUserIds || [];
-            const keepContacts = state.me.contactIds || [];
-            state.me = Object.assign({}, state.me, evt.user, { blockedUserIds: keepBlocked, contactIds: keepContacts });
+            state.me = Object.assign({}, state.me, evt.user, {
+              blockedUserIds: state.me.blockedUserIds || [],
+              contactIds: state.me.contactIds || []
+            });
             renderMeHeader();
           }
-          renderSidebar();
-          renderActiveChatHeader();
-          renderInfoPanel();
-          if (state.activeView === "admin") loadAdminPanel();
+          renderChatsList(); renderContactsList(); renderChatHeader();
         }
         break;
-      }
-      case "user_deleted": {
+      case "user_deleted":
         if (evt.userId) {
           state.users.delete(evt.userId);
           state.onlineIds.delete(evt.userId);
-          if (state.activeConvId && getOtherUserId(state.activeConvId) === evt.userId) {
-            state.activeConvId = null;
-            if (state.activeView === "chat") switchMainView("chat");
-          }
-          renderSidebar();
-          renderInfoPanel();
-          if (state.activeView === "admin") loadAdminPanel();
+          if (state.activeConvId && getOtherUserId(state.activeConvId) === evt.userId) closeChatScreen();
+          renderChatsList(); renderContactsList();
+          if (state.activeTab === "admin") loadAdminPanel();
         }
         break;
-      }
       case "account_banned":
-      case "account_deleted": {
-        clearStoredToken();
-        state.token = null;
-        showAuthView();
+      case "account_deleted":
+        clearStoredToken(); state.token = null; showAuthView();
         showAuthError(evt.message || "Oturumunuz sonlandırıldı.");
         break;
-      }
       case "new_message": {
         const msg = evt.message;
         if (!msg) return;
-        const convId = msg.conversationId;
-
         if (evt.senderUser && evt.senderUser.id) {
-          const prev = state.users.get(evt.senderUser.id) || {};
-          state.users.set(evt.senderUser.id, Object.assign({}, prev, evt.senderUser));
+          state.users.set(evt.senderUser.id, Object.assign({}, state.users.get(evt.senderUser.id) || {}, evt.senderUser));
           if (evt.senderUser.online) state.onlineIds.add(evt.senderUser.id);
         }
-
+        const convId = msg.conversationId;
         if (state.messages.has(convId)) {
           const list = state.messages.get(convId);
           if (!list.some((m) => m.id === msg.id)) list.push(msg);
         }
-
         const tSet = state.typing.get(convId);
         if (tSet) tSet.delete(msg.senderId);
 
-        const isActive = state.activeView === "chat" && state.activeConvId === convId;
         const isMine = state.me && msg.senderId === state.me.id;
-
-        const existing = state.conversations.get(convId) || { lastMessage: null, unreadCount: 0 };
-        existing.lastMessage = msg;
-        if (!isMine && (!isActive || document.hidden)) {
-          existing.unreadCount = (existing.unreadCount || 0) + 1;
-        }
-        state.conversations.set(convId, existing);
+        const isOpen = state.activeConvId === convId && !els.chatScreen.classList.contains("hidden");
+        const sum = state.conversations.get(convId) || { lastMessage: null, unreadCount: 0 };
+        sum.lastMessage = msg;
+        if (!isMine && (!isOpen || document.hidden)) sum.unreadCount = (sum.unreadCount || 0) + 1;
+        state.conversations.set(convId, sum);
 
         if (!isMine) playNotificationSound();
-
-        if (state.activeConvId === convId) {
+        if (isOpen) {
           renderMessages(true);
           renderTypingBar();
-          renderInfoPanel();
-          if (isActive && !isMine && !document.hidden) {
-            wsSend({ type: "mark_read", conversationId: convId });
-          }
+          if (!isMine && !document.hidden) wsSend({ type: "mark_read", conversationId: convId });
         }
-
-        renderSidebar();
-        updateDocumentTitle();
+        renderChatsList();
+        if (state.activeTab === "calls") renderCallsList();
+        updateUnreadBadge();
         break;
       }
       case "message_deleted": {
         const list = state.messages.get(evt.conversationId);
         if (list) {
-          const target = list.find((m) => m.id === evt.messageId);
-          if (target) { target.deleted = true; target.text = ""; target.imageData = ""; }
+          const m = list.find((x) => x.id === evt.messageId);
+          if (m) { m.deleted = true; m.text = ""; m.imageData = ""; }
         }
-        const summary = state.conversations.get(evt.conversationId);
-        if (summary && summary.lastMessage && summary.lastMessage.id === evt.messageId) {
-          summary.lastMessage.deleted = true;
-          summary.lastMessage.text = "";
-          summary.lastMessage.imageData = "";
+        const sum = state.conversations.get(evt.conversationId);
+        if (sum && sum.lastMessage && sum.lastMessage.id === evt.messageId) {
+          sum.lastMessage.deleted = true; sum.lastMessage.text = ""; sum.lastMessage.imageData = "";
         }
-        if (state.activeConvId === evt.conversationId) {
-          renderMessages(false);
-          renderInfoPanel();
-        }
-        renderSidebar();
+        if (state.activeConvId === evt.conversationId) renderMessages(false);
+        renderChatsList();
         break;
       }
       case "messages_read": {
@@ -748,10 +584,9 @@
           });
         }
         if (state.me && evt.readByUserId === state.me.id) {
-          const summary = state.conversations.get(evt.conversationId);
-          if (summary) summary.unreadCount = 0;
-          renderSidebar();
-          updateDocumentTitle();
+          const sum = state.conversations.get(evt.conversationId);
+          if (sum) sum.unreadCount = 0;
+          renderChatsList(); updateUnreadBadge();
         }
         if (state.activeConvId === evt.conversationId) renderMessages(false);
         break;
@@ -760,16 +595,14 @@
         if (!evt.conversationId || !evt.userId) return;
         let set = state.typing.get(evt.conversationId);
         if (!set) { set = new Set(); state.typing.set(evt.conversationId, set); }
-        if (evt.isTyping) set.add(evt.userId);
-        else set.delete(evt.userId);
+        if (evt.isTyping) set.add(evt.userId); else set.delete(evt.userId);
         if (state.activeConvId === evt.conversationId) renderTypingBar();
-        renderSidebar();
+        renderChatsList();
         break;
       }
-      case "error": {
+      case "error":
         if (evt.message) showToast(evt.message, "error");
         break;
-      }
       case "call_invite":
       case "call_accept":
       case "call_reject":
@@ -777,145 +610,74 @@
       case "call_error":
       case "webrtc_offer":
       case "webrtc_answer":
-      case "webrtc_ice": {
+      case "webrtc_ice":
         handleCallSignal(evt);
         break;
-      }
     }
   }
 
-  // ================= SIDEBAR & CHAT RENDERING =================
+  // ================= RENDERING =================
   function renderMeHeader() {
     if (!state.me) return;
     els.meAvatar.style.background = state.me.avatarColor || "#00a884";
-    els.meAvatar.innerHTML = `${escapeHtml(getInitials(state.me.displayName))}<span class="status-dot online"></span>`;
+    els.meAvatar.textContent = getInitials(state.me.displayName);
     els.meName.textContent = state.me.displayName;
     els.meHandle.textContent = "@" + state.me.username;
-    els.emptyMyHandle.textContent = "@" + state.me.username;
     els.modalMyHandle.textContent = "@" + state.me.username;
     const isAdmin = state.me.role === "admin";
     els.meRoleBadge.classList.toggle("hidden", !isAdmin);
-    els.panelNav.classList.toggle("hidden", !isAdmin);
-    els.navAccount.classList.toggle("hidden", !isAdmin);
-    els.navAdmin.classList.toggle("hidden", !isAdmin);
-    els.btnEmptyAccount.classList.toggle("hidden", !isAdmin);
-    els.btnOpenProfile.title = isAdmin ? "Kullanıcı Panelini aç" : state.me.displayName;
-    els.btnOpenProfile.style.cursor = isAdmin ? "pointer" : "default";
+    els.bnavAccount.classList.toggle("hidden", !isAdmin);
+    els.bnavAdmin.classList.toggle("hidden", !isAdmin);
   }
 
-  function updateDocumentTitle() {
+  function updateUnreadBadge() {
     let total = 0;
     state.conversations.forEach((c) => { total += (c.unreadCount || 0); });
-    if (total > 0) {
-      els.badgeTotalUnread.textContent = total > 99 ? "99+" : String(total);
-      els.badgeTotalUnread.classList.remove("hidden");
-      document.title = `(${total}) Sohbet`;
-    } else {
-      els.badgeTotalUnread.classList.add("hidden");
-      document.title = state.me ? `Sohbet — ${state.me.displayName}` : "Sohbet";
-    }
+    els.badgeTotalUnread.textContent = total > 99 ? "99+" : String(total);
+    els.badgeTotalUnread.classList.toggle("hidden", total === 0);
+    document.title = total > 0 ? `(${total}) Sohbet` : "Sohbet Mobil";
   }
 
-  function getMessagePreviewText(msg) {
-    if (!msg) return "Henüz mesaj yok";
-    if (msg.deleted) return "🚫 Mesaj silindi";
-    const prefix = state.me && msg.senderId === state.me.id ? "Sen: " : "";
-    if (msg.imageData && !msg.text) return prefix + "📷 Görsel";
-    if (msg.imageData && msg.text) return prefix + "📷 " + msg.text;
-    return prefix + msg.text;
+  function previewMsg(m) {
+    if (!m) return "Mesajlaşmaya başla";
+    if (m.deleted) return "🚫 Mesaj silindi";
+    const p = state.me && m.senderId === state.me.id ? "Sen: " : "";
+    if (m.imageData && !m.text) return p + "📷 Fotoğraf";
+    if (m.imageData) return p + "📷 " + m.text;
+    return p + m.text;
   }
 
-  function renderSidebar() {
-    const query = state.sidebarQuery.trim().toLowerCase();
-    const visibleOthers = Array.from(state.users.values()).filter((u) => (!state.me || u.id !== state.me.id) && !u.banned);
-    const savedContacts = visibleOthers.filter((u) => isContact(u.id));
-    const onlineContactsCount = savedContacts.filter((u) => state.onlineIds.has(u.id)).length;
-    els.badgeOnlineCount.textContent = String(onlineContactsCount);
-
-    els.sidebarList.innerHTML = "";
-
-    if (state.sidebarTab === "people") {
-      const filtered = savedContacts
-        .filter((u) => !query || u.displayName.toLowerCase().includes(query) || u.username.toLowerCase().includes(query))
-        .sort((a, b) => {
-          const ao = state.onlineIds.has(a.id) ? 1 : 0;
-          const bo = state.onlineIds.has(b.id) ? 1 : 0;
-          if (ao !== bo) return bo - ao;
-          return a.displayName.localeCompare(b.displayName, "tr");
-        });
-
-      if (filtered.length === 0) {
-        els.sidebarList.innerHTML = `<div class="list-empty">${
-          query
-            ? "Aramanızla eşleşen kişi bulunamadı."
-            : "Henüz kişi eklemedin. Arama kutusunun yanındaki yeşil <strong>+</strong> butonundan arkadaşının @kullanıcıadını ekleyerek sohbete başla!"
-        }</div>`;
-        return;
-      }
-
-      filtered.forEach((u) => {
-        const convId = makeDmId(state.me.id, u.id);
-        const online = state.onlineIds.has(u.id);
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "conv-item" + (state.activeView === "chat" && state.activeConvId === convId ? " active" : "");
-        btn.innerHTML = `
-          <div class="avatar" style="background:${escapeHtml(u.avatarColor || "#00a884")}">
-            ${escapeHtml(getInitials(u.displayName))}
-            <span class="status-dot ${online ? "online" : ""}"></span>
-          </div>
-          <div class="conv-body">
-            <div class="conv-top">
-              <span class="conv-name">${escapeHtml(u.displayName)}</span>
-              <span class="conv-time">${online ? "Çevrimiçi" : "@" + escapeHtml(u.username)}</span>
-            </div>
-            <div class="conv-bottom">
-              <span class="conv-preview">${escapeHtml(u.bio || ("@" + u.username))}</span>
-            </div>
-          </div>
-        `;
-        btn.addEventListener("click", () => openConversation(convId));
-        els.sidebarList.appendChild(btn);
-      });
-      return;
-    }
-
-    // "chats" tab — ONLY user's own added contacts and private DM conversations
-    const dmEntries = visibleOthers
+  function renderChatsList() {
+    const q = state.searchQuery.trim().toLowerCase();
+    const others = Array.from(state.users.values()).filter((u) => (!state.me || u.id !== state.me.id) && !u.banned);
+    const items = others
       .map((u) => {
         const convId = makeDmId(state.me.id, u.id);
-        const summary = state.conversations.get(convId) || { lastMessage: null, unreadCount: 0 };
-        return { user: u, convId, summary };
+        const sum = state.conversations.get(convId) || { lastMessage: null, unreadCount: 0 };
+        return { u, convId, sum };
       })
-      .filter((e) => isContact(e.user.id) || !!e.summary.lastMessage)
-      .filter((e) => !query || e.user.displayName.toLowerCase().includes(query) || e.user.username.toLowerCase().includes(query))
-      .sort((a, b) => {
-        const at = a.summary.lastMessage ? a.summary.lastMessage.createdAt : 0;
-        const bt = b.summary.lastMessage ? b.summary.lastMessage.createdAt : 0;
-        if (at !== bt) return bt - at;
-        const ao = state.onlineIds.has(a.user.id) ? 1 : 0;
-        const bo = state.onlineIds.has(b.user.id) ? 1 : 0;
-        if (ao !== bo) return bo - ao;
-        return a.user.displayName.localeCompare(b.user.displayName, "tr");
-      });
+      .filter((x) => isContact(x.u.id) || !!x.sum.lastMessage)
+      .filter((x) => !q || x.u.displayName.toLowerCase().includes(q) || x.u.username.toLowerCase().includes(q))
+      .sort((a, b) => (b.sum.lastMessage ? b.sum.lastMessage.createdAt : 0) - (a.sum.lastMessage ? a.sum.lastMessage.createdAt : 0));
 
-    if (dmEntries.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "list-empty";
-      empty.innerHTML = query
-        ? "Eşleşen sohbet bulunamadı."
-        : "Henüz sohbetin yok.<br/>Yukarıdaki yeşil <strong>+ kişi ekle</strong> düğmesine tıklayıp arkadaşının <strong>@kullanıcıadını</strong> ekle!";
-      els.sidebarList.appendChild(empty);
+    els.chatsList.innerHTML = "";
+    if (items.length === 0) {
+      els.chatsList.innerHTML = `<div class="list-empty">
+        <div>Henüz sohbetin yok.<br/>Sağ alttaki yeşil <strong>+</strong> butonundan arkadaşının <strong>@kullanıcıadını</strong> ekleyerek başla!</div>
+        <button id="btn-empty-add-inline" class="btn-primary" type="button">+ Kişi Ekle</button>
+      </div>`;
+      const btn = $("btn-empty-add-inline");
+      if (btn) btn.addEventListener("click", openAddContactModal);
       return;
     }
 
-    dmEntries.forEach(({ user: u, convId, summary }) => {
+    items.forEach(({ u, convId, sum }) => {
       const online = state.onlineIds.has(u.id);
       const tSet = state.typing.get(convId);
       const isTyping = tSet && tSet.has(u.id);
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "conv-item" + (state.activeView === "chat" && state.activeConvId === convId ? " active" : "");
+      btn.className = "conv-item";
       btn.innerHTML = `
         <div class="avatar" style="background:${escapeHtml(u.avatarColor || "#00a884")}">
           ${escapeHtml(getInitials(u.displayName))}
@@ -924,36 +686,114 @@
         <div class="conv-body">
           <div class="conv-top">
             <span class="conv-name">${escapeHtml(u.displayName)}</span>
-            <span class="conv-time">${summary.lastMessage ? formatRelativeListTime(summary.lastMessage.createdAt) : ""}</span>
+            <span class="conv-time">${sum.lastMessage ? formatRelativeTime(sum.lastMessage.createdAt) : ""}</span>
           </div>
           <div class="conv-bottom">
             <span class="conv-preview ${isTyping ? "typing" : ""}">
-              ${isTyping ? "Yazıyor..." : escapeHtml(summary.lastMessage ? getMessagePreviewText(summary.lastMessage) : "@" + u.username + " ile sohbet başlat")}
+              ${isTyping ? "yazıyor..." : escapeHtml(previewMsg(sum.lastMessage))}
             </span>
-            ${summary.unreadCount > 0 ? `<span class="pill-badge">${summary.unreadCount}</span>` : ""}
+            ${sum.unreadCount > 0 ? `<span class="pill-badge">${sum.unreadCount}</span>` : ""}
           </div>
         </div>
       `;
       btn.addEventListener("click", () => openConversation(convId));
-      els.sidebarList.appendChild(btn);
+      els.chatsList.appendChild(btn);
     });
   }
 
-  async function openConversation(convId) {
-    if (state.isCurrentlyTyping && state.activeConvId && state.activeConvId !== convId) {
-      sendTyping(false);
+  function renderContactsList() {
+    const q = state.searchQuery.trim().toLowerCase();
+    const saved = Array.from(state.users.values())
+      .filter((u) => (!state.me || u.id !== state.me.id) && !u.banned && isContact(u.id))
+      .filter((u) => !q || u.displayName.toLowerCase().includes(q) || u.username.toLowerCase().includes(q))
+      .sort((a, b) => (state.onlineIds.has(b.id) ? 1 : 0) - (state.onlineIds.has(a.id) ? 1 : 0) || a.displayName.localeCompare(b.displayName, "tr"));
+
+    els.contactsList.innerHTML = "";
+    if (saved.length === 0) {
+      els.contactsList.innerHTML = `<div class="list-empty">Kişi listen boş. Sağ alttaki yeşil <strong>+</strong> butonuyla arkadaş ekle.</div>`;
+      return;
     }
 
-    state.activeConvId = convId;
-    state.msgSearchQuery = "";
-    els.msgSearchInput.value = "";
-    els.msgSearchWrap.classList.add("hidden");
+    saved.forEach((u) => {
+      const online = state.onlineIds.has(u.id);
+      const row = document.createElement("div");
+      row.className = "call-log-row";
+      row.innerHTML = `
+        <div class="avatar sm" style="background:${escapeHtml(u.avatarColor || "#00a884")};cursor:pointer">
+          ${escapeHtml(getInitials(u.displayName))}
+          <span class="status-dot ${online ? "online" : ""}"></span>
+        </div>
+        <div class="call-log-meta" style="cursor:pointer">
+          <div class="call-log-name">${escapeHtml(u.displayName)}</div>
+          <div class="call-log-sub">${online ? "Çevrimiçi" : "@" + escapeHtml(u.username)}</div>
+        </div>
+        <div class="call-log-btns">
+          <button class="icon-btn sm accent-icon" data-call-a type="button" title="Sesli Ara">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>
+          </button>
+          <button class="icon-btn sm accent-icon" data-call-v type="button" title="Görüntülü Ara">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
+          </button>
+        </div>
+      `;
+      row.children[0].addEventListener("click", () => openConversation(makeDmId(state.me.id, u.id)));
+      row.children[1].addEventListener("click", () => openConversation(makeDmId(state.me.id, u.id)));
+      row.querySelector("[data-call-a]").addEventListener("click", () => startCall(u.id, "audio"));
+      row.querySelector("[data-call-v]").addEventListener("click", () => startCall(u.id, "video"));
+      els.contactsList.appendChild(row);
+    });
+  }
 
-    switchMainView("chat");
-    renderActiveChatHeader();
-    renderSidebar();
+  function renderCallsList() {
+    const logs = [];
+    state.conversations.forEach((sum, convId) => {
+      const msgs = state.messages.get(convId) || (sum.lastMessage ? [sum.lastMessage] : []);
+      msgs.forEach((m) => {
+        if (!m.deleted && m.text && (m.text.startsWith("📞") || m.text.startsWith("📹"))) {
+          const otherId = getOtherUserId(convId);
+          const other = state.users.get(otherId);
+          if (other) logs.push({ msg: m, user: other });
+        }
+      });
+    });
+    logs.sort((a, b) => b.msg.createdAt - a.msg.createdAt);
+
+    els.callsList.innerHTML = "";
+    if (logs.length === 0) {
+      els.callsList.innerHTML = `<div class="list-empty">Henüz arama geçmişi yok.<br/>Kişilerim sekmesinden veya bir sohbet içinden sesli ya da görüntülü arama başlatabilirsin.</div>`;
+      return;
+    }
+
+    logs.slice(0, 30).forEach(({ msg, user }) => {
+      const isVideo = msg.text.startsWith("📹");
+      const row = document.createElement("div");
+      row.className = "call-log-row";
+      row.innerHTML = `
+        <div class="avatar sm" style="background:${escapeHtml(user.avatarColor || "#00a884")}">${escapeHtml(getInitials(user.displayName))}</div>
+        <div class="call-log-meta">
+          <div class="call-log-name">${escapeHtml(user.displayName)}</div>
+          <div class="call-log-sub">${escapeHtml(msg.text)} • ${formatDateTime(msg.createdAt)}</div>
+        </div>
+        <button class="icon-btn sm accent-icon" type="button" title="Tekrar Ara">
+          ${isVideo
+            ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>`
+            : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>`}
+        </button>
+      `;
+      row.querySelector("button").addEventListener("click", () => startCall(user.id, isVideo ? "video" : "audio"));
+      els.callsList.appendChild(row);
+    });
+  }
+
+  // ================= CHAT SCREEN =================
+  async function openConversation(convId) {
+    state.activeConvId = convId;
+    els.infoSheet.classList.add("hidden");
+    els.chatScreen.classList.remove("hidden");
+    try { history.pushState({ view: "chat" }, ""); } catch (_) { }
+
+    renderChatHeader();
     renderTypingBar();
-    renderInfoPanel();
 
     try {
       const res = await api(`/api/messages?conversationId=${encodeURIComponent(convId)}`);
@@ -964,109 +804,60 @@
 
     if (state.activeConvId === convId) {
       renderMessages(true);
-      renderInfoPanel();
-      const summary = state.conversations.get(convId);
-      if (summary) summary.unreadCount = 0;
+      const sum = state.conversations.get(convId);
+      if (sum) sum.unreadCount = 0;
       wsSend({ type: "mark_read", conversationId: convId });
-      renderSidebar();
-      updateDocumentTitle();
-      els.messageInput.focus();
+      renderChatsList();
+      updateUnreadBadge();
     }
   }
 
-  function renderActiveChatHeader() {
-    const convId = state.activeConvId;
-    if (!convId) return;
-
-    const otherId = getOtherUserId(convId);
-    const other = state.users.get(otherId);
+  function renderChatHeader() {
+    if (!state.activeConvId) return;
+    const other = state.users.get(getOtherUserId(state.activeConvId));
     if (!other) return;
-
-    els.dmCallActions.classList.remove("hidden");
     const online = state.onlineIds.has(other.id);
     els.chatAvatar.style.background = other.avatarColor || "#00a884";
     els.chatAvatar.innerHTML = `${escapeHtml(getInitials(other.displayName))}<span class="status-dot ${online ? "online" : ""}"></span>`;
     els.chatTitle.textContent = other.displayName;
-    els.chatSubtitle.textContent = online
-      ? "Çevrimiçi" + (other.bio ? " • " + other.bio : "")
-      : formatLastSeen(other.lastSeen);
+    els.chatSubtitle.textContent = online ? "çevrimiçi" : formatLastSeen(other.lastSeen);
     els.chatSubtitle.classList.toggle("online", online);
   }
 
   function renderTypingBar() {
-    const convId = state.activeConvId;
-    if (!convId) { els.typingBar.classList.add("hidden"); return; }
-    const set = state.typing.get(convId);
-    if (!set || set.size === 0) { els.typingBar.classList.add("hidden"); return; }
-    const names = Array.from(set)
-      .filter((id) => !state.me || id !== state.me.id)
-      .map((id) => { const u = state.users.get(id); return u ? u.displayName : "Birisi"; });
-    if (names.length === 0) { els.typingBar.classList.add("hidden"); return; }
-    els.typingText.textContent = names.length === 1 ? `${names[0]} yazıyor...` : `${names.slice(0, 2).join(", ")} yazıyor...`;
-    els.typingBar.classList.remove("hidden");
+    if (!state.activeConvId) { els.typingBar.classList.add("hidden"); return; }
+    const set = state.typing.get(state.activeConvId);
+    const hasOther = set && Array.from(set).some((id) => !state.me || id !== state.me.id);
+    els.typingBar.classList.toggle("hidden", !hasOther);
   }
 
-  function renderMessages(scrollToBottom) {
+  function renderMessages(scrollBottom) {
     const convId = state.activeConvId;
     if (!convId) return;
-
-    const allMsgs = state.messages.get(convId) || [];
-    const filter = state.msgSearchQuery.trim().toLowerCase();
-    const msgs = filter
-      ? allMsgs.filter((m) => !m.deleted && (m.text || "").toLowerCase().includes(filter))
-      : allMsgs;
-
+    const msgs = state.messages.get(convId) || [];
+    const otherId = getOtherUserId(convId);
     els.messagesList.innerHTML = "";
 
     if (msgs.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "list-empty";
-      empty.textContent = filter
-        ? "Bu aramayla eşleşen mesaj bulunamadı."
-        : "Henüz mesaj yok. İlk mesajı göndererek sohbeti başlat!";
-      els.messagesList.appendChild(empty);
+      els.messagesList.innerHTML = `<div class="list-empty">Henüz mesaj yok. İlk mesajı gönder!</div>`;
       return;
     }
 
-    let lastDateStr = "";
-    const otherId = getOtherUserId(convId);
-    const isGeneral = convId === "general";
-
+    let lastDate = "";
     msgs.forEach((m) => {
-      const dateStr = formatDateHeader(m.createdAt);
-      if (dateStr !== lastDateStr) {
-        lastDateStr = dateStr;
-        const divider = document.createElement("div");
-        divider.className = "date-divider";
-        divider.innerHTML = `<span>${escapeHtml(dateStr)}</span>`;
-        els.messagesList.appendChild(divider);
+      const ds = formatDateHeader(m.createdAt);
+      if (ds !== lastDate) {
+        lastDate = ds;
+        const div = document.createElement("div");
+        div.className = "date-divider";
+        div.innerHTML = `<span>${escapeHtml(ds)}</span>`;
+        els.messagesList.appendChild(div);
       }
 
       const isMine = state.me && m.senderId === state.me.id;
-      const canDelete = !m.deleted && (isMine || (state.me && state.me.role === "admin"));
-      const sender = state.users.get(m.senderId);
-
+      const canDel = !m.deleted && (isMine || (state.me && state.me.role === "admin"));
       const row = document.createElement("div");
       row.className = "msg-row " + (isMine ? "me" : "other");
-
-      if (!isMine && isGeneral) {
-        const av = document.createElement("div");
-        av.className = "avatar small";
-        av.style.background = sender ? (sender.avatarColor || "#6366f1") : "#64748b";
-        av.textContent = getInitials(sender ? sender.displayName : "?");
-        row.appendChild(av);
-      }
-
-      const wrap = document.createElement("div");
-      wrap.className = "msg-bubble-wrap";
-
-      if (!isMine && isGeneral && sender) {
-        const sName = document.createElement("div");
-        sName.className = "msg-sender-name";
-        sName.style.color = sender.avatarColor || "#818cf8";
-        sName.textContent = sender.displayName;
-        wrap.appendChild(sName);
-      }
 
       const bubble = document.createElement("div");
       bubble.className = "msg-bubble" + (m.deleted ? " deleted" : "");
@@ -1077,385 +868,169 @@
         if (m.imageData && /^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(m.imageData)) {
           const img = document.createElement("img");
           img.src = m.imageData;
-          img.alt = "Paylaşılan görsel";
-          img.className = "msg-image" + (!m.text ? " only-img" : "");
-          img.addEventListener("click", () => openLightbox(m.imageData));
+          img.className = "msg-image";
+          img.addEventListener("click", () => { els.lightboxImg.src = m.imageData; els.lightboxModal.classList.remove("hidden"); });
           bubble.appendChild(img);
         }
         if (m.text) {
-          const textSpan = document.createElement("span");
-          textSpan.innerHTML = formatMessageText(m.text);
-          bubble.appendChild(textSpan);
+          const sp = document.createElement("span");
+          sp.innerHTML = formatMessageText(m.text);
+          bubble.appendChild(sp);
         }
       }
 
       const meta = document.createElement("span");
       meta.className = "msg-meta";
-      let tickHtml = "";
+      let tick = "";
       if (isMine && !m.deleted) {
-        const readBy = Array.isArray(m.readBy) ? m.readBy : [];
-        const isRead = isGeneral ? readBy.some((id) => id !== state.me.id) : (otherId && readBy.includes(otherId));
-        tickHtml = `<span class="msg-tick ${isRead ? "read" : ""}" title="${isRead ? "Okundu" : "Gönderildi"}">${isRead ? "✓✓" : "✓"}</span>`;
+        const read = Array.isArray(m.readBy) && otherId && m.readBy.includes(otherId);
+        tick = `<span class="msg-tick ${read ? "read" : ""}">${read ? "✓✓" : "✓"}</span>`;
       }
-      meta.innerHTML = `${escapeHtml(formatTime(m.createdAt))}${tickHtml}`;
+      meta.innerHTML = `${escapeHtml(formatTime(m.createdAt))}${tick}`;
       bubble.appendChild(meta);
+      row.appendChild(bubble);
 
-      wrap.appendChild(bubble);
-      row.appendChild(wrap);
-
-      if (canDelete) {
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "msg-delete-btn";
-        delBtn.title = "Mesajı sil";
-        delBtn.innerHTML = `
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polyline points="3 6 5 6 21 6"></polyline>
-            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
-            <path d="M10 11v6"></path>
-            <path d="M14 11v6"></path>
-          </svg>
-        `;
-        delBtn.addEventListener("click", () => deleteMessage(m.id));
-        row.appendChild(delBtn);
+      if (canDel) {
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "msg-del-btn";
+        del.title = "Sil";
+        del.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>`;
+        del.addEventListener("click", () => wsSend({ type: "delete_message", messageId: m.id }));
+        row.appendChild(del);
       }
 
       els.messagesList.appendChild(row);
     });
 
-    if (scrollToBottom) {
-      els.messagesContainer.scrollTop = els.messagesContainer.scrollHeight;
-    }
+    if (scrollBottom) els.messagesContainer.scrollTop = els.messagesContainer.scrollHeight;
   }
 
-  // ================= RIGHT INFO PANEL =================
-  function renderInfoPanel() {
-    const convId = state.activeConvId;
-    if (!convId || !state.me) {
-      els.infoPanelBody.innerHTML = "";
-      return;
-    }
+  function openInfoSheet() {
+    if (!state.activeConvId) return;
+    const other = state.users.get(getOtherUserId(state.activeConvId));
+    if (!other) return;
+    const online = state.onlineIds.has(other.id);
+    const saved = isContact(other.id);
+    const blocked = isBlocked(other.id);
+    const imgs = (state.messages.get(state.activeConvId) || [])
+      .filter((m) => !m.deleted && m.imageData && /^data:image\//.test(m.imageData))
+      .slice(-6).reverse();
 
-    const msgs = (state.messages.get(convId) || []).filter((m) => !m.deleted);
-    const images = msgs.filter((m) => m.imageData && /^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(m.imageData)).slice(-6).reverse();
-
-    els.infoPanelBody.innerHTML = "";
-
-    if (convId === "general") {
-      els.infoPanelTitle.textContent = "Oda Bilgisi & Üyeler";
-
-      const head = document.createElement("div");
-      head.className = "info-profile-card";
-      head.innerHTML = `
-        <div class="avatar xl" style="background:linear-gradient(135deg,#6366f1,#8b5cf6)">#</div>
-        <div class="info-profile-name">Genel Sohbet</div>
-        <div class="info-profile-handle">Tüm kayıtlı üyelerin ortak sohbet odası</div>
-      `;
-      els.infoPanelBody.appendChild(head);
-
-      const kv = document.createElement("div");
-      kv.className = "info-kv-list";
-      kv.innerHTML = `
-        <div class="info-kv"><span>Toplam Üye</span><strong>${state.users.size}</strong></div>
-        <div class="info-kv"><span>Çevrimiçi</span><strong class="online-text">${state.onlineIds.size}</strong></div>
-        <div class="info-kv"><span>Mesaj Sayısı</span><strong>${msgs.length}</strong></div>
-      `;
-      els.infoPanelBody.appendChild(kv);
-
-      // Members list (online first)
-      const membersSec = document.createElement("div");
-      const allUsers = Array.from(state.users.values())
-        .filter((u) => !u.banned)
-        .sort((a, b) => {
-          const ao = state.onlineIds.has(a.id) ? 1 : 0;
-          const bo = state.onlineIds.has(b.id) ? 1 : 0;
-          if (ao !== bo) return bo - ao;
-          return a.displayName.localeCompare(b.displayName, "tr");
-        });
-
-      membersSec.innerHTML = `<div class="info-section-title">Üyeler (${allUsers.length})</div>`;
-      const mList = document.createElement("div");
-      mList.className = "member-mini-list";
-
-      allUsers.forEach((u) => {
-        const online = state.onlineIds.has(u.id);
-        const isMe = u.id === state.me.id;
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "member-mini";
-        btn.title = isMe ? "Kullanıcı Panelini aç" : `${u.displayName} ile DM başlat`;
-        btn.innerHTML = `
-          <div class="avatar small" style="background:${escapeHtml(u.avatarColor || "#6366f1")}">
-            ${escapeHtml(getInitials(u.displayName))}
-            <span class="status-dot ${online ? "online" : ""}"></span>
-          </div>
-          <div class="member-mini-meta">
-            <div class="member-mini-name">${escapeHtml(u.displayName)} ${isMe ? "(Sen)" : ""}</div>
-            <div class="member-mini-sub">${online ? "Çevrimiçi" : "Çevrimdışı"}</div>
-          </div>
-          ${u.role === "admin" ? `<span class="role-badge admin">Admin</span>` : ""}
-        `;
-        btn.addEventListener("click", () => {
-          if (isMe) {
-            if (state.me && state.me.role === "admin") switchMainView("account");
-          } else {
-            openConversation(makeDmId(state.me.id, u.id));
-          }
-        });
-        mList.appendChild(btn);
-      });
-      membersSec.appendChild(mList);
-      els.infoPanelBody.appendChild(membersSec);
-    } else {
-      els.infoPanelTitle.textContent = "Kişi Bilgisi";
-      const otherId = getOtherUserId(convId);
-      const other = state.users.get(otherId);
-      if (!other) return;
-      const online = state.onlineIds.has(other.id);
-      const blocked = isBlocked(other.id);
-
-      const head = document.createElement("div");
-      head.className = "info-profile-card";
-      head.innerHTML = `
+    els.infoSheetBody.innerHTML = `
+      <div class="info-hero">
         <div class="avatar xl" style="background:${escapeHtml(other.avatarColor || "#00a884")}">
           ${escapeHtml(getInitials(other.displayName))}
           <span class="status-dot ${online ? "online" : ""}"></span>
         </div>
-        <div class="info-profile-name">
-          ${escapeHtml(other.displayName)}
-          ${other.role === "admin" ? `<span class="role-badge admin">Admin</span>` : ""}
-        </div>
-        <div class="info-profile-handle">@${escapeHtml(other.username)}</div>
-        ${other.bio ? `<div class="info-profile-bio">${escapeHtml(other.bio)}</div>` : ""}
-      `;
-      els.infoPanelBody.appendChild(head);
-
-      const callGrid = document.createElement("div");
-      callGrid.className = "info-call-grid";
-      callGrid.innerHTML = `
-        <button type="button" class="info-call-btn" data-infocall="audio">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path>
-          </svg>
+        <strong style="font-size:20px">${escapeHtml(other.displayName)}</strong>
+        <span style="color:var(--text-muted);font-size:13.5px">@${escapeHtml(other.username)}</span>
+        <span style="color:${online ? "var(--online)" : "var(--text-muted)"};font-size:13px">${online ? "Çevrimiçi" : formatLastSeen(other.lastSeen)}</span>
+        ${other.bio ? `<p style="font-size:13px;color:var(--text-muted);margin-top:4px">${escapeHtml(other.bio)}</p>` : ""}
+      </div>
+      <div class="info-call-grid">
+        <button id="isheet-call-audio" class="info-call-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>
           <span>Sesli Ara</span>
         </button>
-        <button type="button" class="info-call-btn" data-infocall="video">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polygon points="23 7 16 12 23 17 23 7"></polygon>
-            <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
-          </svg>
-          <span>Görüntülü</span>
+        <button id="isheet-call-video" class="info-call-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
+          <span>Görüntülü Ara</span>
         </button>
-      `;
-      callGrid.querySelector('[data-infocall="audio"]').addEventListener("click", () => startCall(other.id, "audio"));
-      callGrid.querySelector('[data-infocall="video"]').addEventListener("click", () => startCall(other.id, "video"));
-      els.infoPanelBody.appendChild(callGrid);
+      </div>
+      <button id="isheet-toggle-contact" class="${saved ? "btn-secondary" : "btn-primary"} full" type="button">
+        ${saved ? "Kişilerimden Çıkar" : "+ Kişilerime Ekle"}
+      </button>
+      ${state.me.role === "admin" ? `<button id="isheet-toggle-block" class="${blocked ? "btn-secondary" : "btn-danger-outline"} full" type="button">${blocked ? "Engeli Kaldır" : "Kullanıcıyı Engelle"}</button>` : ""}
+      ${imgs.length > 0 ? `<div class="m-card"><h3>Paylaşılan Fotoğraflar (${imgs.length})</h3><div id="isheet-media" class="media-grid"></div></div>` : ""}
+    `;
 
-      const kv = document.createElement("div");
-      kv.className = "info-kv-list";
-      kv.innerHTML = `
-        <div class="info-kv"><span>Durum</span><strong class="${online ? "online-text" : ""}">${online ? "Çevrimiçi" : formatLastSeen(other.lastSeen)}</strong></div>
-        <div class="info-kv"><span>Katılma Tarihi</span><strong>${formatDateShort(other.createdAt)}</strong></div>
-        <div class="info-kv"><span>Bu Sohbette Mesaj</span><strong>${msgs.length}</strong></div>
-      `;
-      els.infoPanelBody.appendChild(kv);
-
-      const actions = document.createElement("div");
-      actions.className = "info-actions";
-      const searchBtn = document.createElement("button");
-      searchBtn.type = "button";
-      searchBtn.className = "btn-secondary";
-      searchBtn.textContent = "Mesajlarda Ara";
-      searchBtn.addEventListener("click", () => {
-        els.msgSearchWrap.classList.remove("hidden");
-        els.msgSearchInput.focus();
-      });
-
-      actions.appendChild(searchBtn);
-
-      const saved = isContact(other.id);
-      const contactBtn = document.createElement("button");
-      contactBtn.type = "button";
-      contactBtn.className = saved ? "btn-secondary" : "btn-primary";
-      contactBtn.textContent = saved ? "Kişilerimden Çıkar" : "+ Kişilerime Ekle";
-      contactBtn.addEventListener("click", async () => {
-        try {
-          if (saved) {
-            const res = await api(`/api/contacts/${encodeURIComponent(other.id)}`, { method: "DELETE" });
-            state.me.contactIds = res.contactIds || [];
-            showToast(`${other.displayName} kişilerinden çıkarıldı.`);
-          } else {
-            const res = await api("/api/contacts", { method: "POST", body: { username: other.username } });
-            state.me.contactIds = res.contactIds || [];
-            showToast(`${other.displayName} kişilerine eklendi!`, "success");
-          }
-          renderSidebar();
-          renderInfoPanel();
-        } catch (err) {
-          showToast(err.message, "error");
+    $("isheet-call-audio").addEventListener("click", () => { els.infoSheet.classList.add("hidden"); startCall(other.id, "audio"); });
+    $("isheet-call-video").addEventListener("click", () => { els.infoSheet.classList.add("hidden"); startCall(other.id, "video"); });
+    $("isheet-toggle-contact").addEventListener("click", async () => {
+      try {
+        if (saved) {
+          const r = await api(`/api/contacts/${encodeURIComponent(other.id)}`, { method: "DELETE" });
+          state.me.contactIds = r.contactIds || [];
+          showToast("Kişilerinden çıkarıldı.");
+        } else {
+          const r = await api("/api/contacts", { method: "POST", body: { username: other.username } });
+          state.me.contactIds = r.contactIds || [];
+          showToast("Kişilerine eklendi!", "success");
         }
+        renderChatsList(); renderContactsList(); openInfoSheet();
+      } catch (err) { showToast(err.message, "error"); }
+    });
+    const blkBtn = $("isheet-toggle-block");
+    if (blkBtn) {
+      blkBtn.addEventListener("click", async () => {
+        try {
+          const r = await api(`/api/account/block/${encodeURIComponent(other.id)}`, { method: blocked ? "DELETE" : "POST" });
+          state.me.blockedUserIds = r.blockedUserIds || [];
+          showToast(blocked ? "Engel kaldırıldı." : "Kullanıcı engellendi.", "success");
+          openInfoSheet();
+        } catch (err) { showToast(err.message, "error"); }
       });
-      actions.appendChild(contactBtn);
-
-      if (state.me && state.me.role === "admin") {
-        const blockBtn = document.createElement("button");
-        blockBtn.type = "button";
-        blockBtn.className = blocked ? "btn-secondary" : "btn-danger-outline";
-        blockBtn.textContent = blocked ? "Engeli Kaldır" : "Kullanıcıyı Engelle";
-        blockBtn.addEventListener("click", () => toggleBlockUser(other.id, !blocked));
-        actions.appendChild(blockBtn);
-      }
-      els.infoPanelBody.appendChild(actions);
+    }
+    const mg = $("isheet-media");
+    if (mg) {
+      imgs.forEach((m) => {
+        const im = document.createElement("img");
+        im.src = m.imageData; im.className = "media-thumb";
+        im.addEventListener("click", () => { els.lightboxImg.src = m.imageData; els.lightboxModal.classList.remove("hidden"); });
+        mg.appendChild(im);
+      });
     }
 
-    if (images.length > 0) {
-      const mediaSec = document.createElement("div");
-      mediaSec.innerHTML = `<div class="info-section-title">Paylaşılan Görseller (${images.length})</div>`;
-      const grid = document.createElement("div");
-      grid.className = "media-grid";
-      images.forEach((m) => {
-        const img = document.createElement("img");
-        img.src = m.imageData;
-        img.alt = "Paylaşılan görsel";
-        img.className = "media-thumb";
-        img.addEventListener("click", () => openLightbox(m.imageData));
-        grid.appendChild(img);
-      });
-      mediaSec.appendChild(grid);
-      els.infoPanelBody.appendChild(mediaSec);
-    }
+    els.infoSheet.classList.remove("hidden");
   }
 
-  // ================= KULLANICI PANELI (ACCOUNT PANEL) =================
+  // ================= OWNER PANELS =================
   async function loadAccountPanel() {
     try {
       const data = await api("/api/account/overview");
-      if (data.user) {
-        state.me = data.user;
-        state.users.set(data.user.id, data.user);
-        renderMeHeader();
-      }
       const st = data.stats || {};
       els.accStatSent.textContent = String(st.totalMessagesSent || 0);
       els.accStatRecv.textContent = String(st.totalMessagesReceived || 0);
       els.accStatDms.textContent = String(st.dmConversationsCount || 0);
       els.accStatSessions.textContent = String(st.activeSessionsCount || 1);
-
-      // Fill profile form
       els.accDisplayName.value = state.me.displayName || "";
       els.accBio.value = state.me.bio || "";
       state.selectedAccColor = state.me.avatarColor || AVATAR_COLORS[0];
-      updateAccountPreview();
-      renderColorSwatches(els.accColors, state.selectedAccColor, (c) => {
-        state.selectedAccColor = c;
-        updateAccountPreview();
-      });
+      renderColorSwatches(els.accColors, state.selectedAccColor, (c) => { state.selectedAccColor = c; });
+      els.accBtnSound.textContent = state.soundEnabled ? "Açık" : "Kapalı";
 
-      els.accJoinedText.textContent = "Katılma tarihi: " + formatDateTime(st.joinedAt || state.me.createdAt);
-      const isAdmin = state.me.role === "admin";
-      els.accRolePill.textContent = isAdmin ? "Yönetici (Admin)" : "Üye";
-      els.accRolePill.className = "role-badge" + (isAdmin ? " admin" : "");
-      applyTheme(state.theme);
-      applySoundUI();
-
-      // Render sessions
       els.sessionsList.innerHTML = "";
-      const sessions = data.sessions || [];
-      if (sessions.length === 0) {
-        els.sessionsList.innerHTML = `<div class="list-empty">Aktif oturum bulunamadı.</div>`;
-      } else {
-        sessions.forEach((s) => {
-          const row = document.createElement("div");
-          row.className = "list-row";
-          row.innerHTML = `
-            <div class="list-row-left">
-              <div>
-                <div class="list-row-title">
-                  ${escapeHtml(s.userAgent || "Tarayıcı")}
-                  ${s.isCurrent ? `<span class="status-badge active">Mevcut Oturum</span>` : ""}
-                </div>
-                <div class="list-row-sub">Giriş: ${formatDateTime(s.createdAt)}</div>
-              </div>
-            </div>
-          `;
-          if (!s.isCurrent) {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "btn-danger-outline btn-sm";
-            btn.textContent = "Oturumu Kapat";
-            btn.addEventListener("click", async () => {
-              try {
-                await api(`/api/account/sessions/${encodeURIComponent(s.id)}`, { method: "DELETE" });
-                showToast("Oturum kapatıldı.", "success");
-                loadAccountPanel();
-              } catch (err) {
-                showToast(err.message, "error");
-              }
-            });
-            row.appendChild(btn);
-          }
-          els.sessionsList.appendChild(row);
-        });
-      }
-
-      // Render blocked users
-      els.blockedList.innerHTML = "";
-      const blocked = data.blockedUsers || [];
-      if (blocked.length === 0) {
-        els.blockedList.innerHTML = `<div class="list-empty">Engellediğin herhangi bir kullanıcı yok.</div>`;
-      } else {
-        blocked.forEach((u) => {
-          const row = document.createElement("div");
-          row.className = "list-row";
-          row.innerHTML = `
-            <div class="list-row-left">
-              <div class="avatar small" style="background:${escapeHtml(u.avatarColor || "#6366f1")}">${escapeHtml(getInitials(u.displayName))}</div>
-              <div>
-                <div class="list-row-title">${escapeHtml(u.displayName)}</div>
-                <div class="list-row-sub">@${escapeHtml(u.username)}</div>
-              </div>
-            </div>
-          `;
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "btn-secondary btn-sm";
-          btn.textContent = "Engeli Kaldır";
-          btn.addEventListener("click", () => toggleBlockUser(u.id, false));
-          row.appendChild(btn);
-          els.blockedList.appendChild(row);
-        });
-      }
-    } catch (err) {
-      showToast(err.message, "error");
-    }
-  }
-
-  function updateAccountPreview() {
-    if (!state.me) return;
-    const name = els.accDisplayName.value.trim() || state.me.displayName;
-    els.accPreviewAvatar.style.background = state.selectedAccColor;
-    els.accPreviewAvatar.textContent = getInitials(name);
-    els.accPreviewName.textContent = name;
-    els.accPreviewMeta.textContent = "@" + state.me.username + (els.accBio.value.trim() ? " • " + els.accBio.value.trim() : "");
-  }
-
-  async function toggleBlockUser(userId, shouldBlock) {
-    try {
-      const res = await api(`/api/account/block/${encodeURIComponent(userId)}`, {
-        method: shouldBlock ? "POST" : "DELETE"
+      (data.sessions || []).forEach((s) => {
+        const div = document.createElement("div");
+        div.className = "m-row-card";
+        div.innerHTML = `<div class="m-row-left"><div><div class="m-row-title">${escapeHtml(s.userAgent)} ${s.isCurrent ? "• Bu Cihaz" : ""}</div><div class="m-row-sub">${formatDateTime(s.createdAt)}</div></div></div>`;
+        if (!s.isCurrent) {
+          const b = document.createElement("button");
+          b.className = "btn-danger-outline btn-xs"; b.textContent = "Kapat";
+          b.addEventListener("click", async () => { await api(`/api/account/sessions/${encodeURIComponent(s.id)}`, { method: "DELETE" }); loadAccountPanel(); });
+          div.appendChild(b);
+        }
+        els.sessionsList.appendChild(div);
       });
-      if (state.me) state.me.blockedUserIds = res.blockedUserIds || [];
-      showToast(shouldBlock ? "Kullanıcı engellendi." : "Kullanıcının engeli kaldırıldı.", "success");
-      renderInfoPanel();
-      if (state.activeView === "account") loadAccountPanel();
-    } catch (err) {
-      showToast(err.message, "error");
-    }
+
+      els.blockedList.innerHTML = "";
+      const bl = data.blockedUsers || [];
+      if (bl.length === 0) els.blockedList.innerHTML = `<div class="m-row-sub">Engellenen kimse yok.</div>`;
+      bl.forEach((u) => {
+        const div = document.createElement("div");
+        div.className = "m-row-card";
+        div.innerHTML = `<div class="m-row-left"><div><div class="m-row-title">${escapeHtml(u.displayName)}</div><div class="m-row-sub">@${escapeHtml(u.username)}</div></div></div>`;
+        const b = document.createElement("button");
+        b.className = "btn-secondary btn-xs"; b.textContent = "Kaldır";
+        b.addEventListener("click", async () => { await api(`/api/account/block/${encodeURIComponent(u.id)}`, { method: "DELETE" }); loadAccountPanel(); });
+        div.appendChild(b);
+        els.blockedList.appendChild(div);
+      });
+    } catch (err) { showToast(err.message, "error"); }
   }
 
-  // ================= YÖNETİM PANELİ (ADMIN PANEL) =================
   async function loadAdminPanel() {
-    if (!state.me || state.me.role !== "admin") return;
     try {
       const data = await api("/api/admin/overview");
       const st = data.stats || {};
@@ -1463,124 +1038,57 @@
       els.admStatOnline.textContent = String(st.onlineUsers || 0);
       els.admStatBanned.textContent = String(st.bannedUsers || 0);
       els.admStatMessages.textContent = String(st.totalMessages || 0);
-      els.admStatMsgSub.textContent = "Özel sohbet mesajları";
-      state.adminUsers = data.users || [];
-      renderAdminTable();
-    } catch (err) {
-      showToast(err.message, "error");
-    }
-  }
 
-  function renderAdminTable() {
-    const q = state.adminSearch.trim().toLowerCase();
-    const filtered = state.adminUsers.filter((u) => {
-      if (q && !u.displayName.toLowerCase().includes(q) && !u.username.toLowerCase().includes(q)) return false;
-      if (state.adminFilter === "online" && !u.online) return false;
-      if (state.adminFilter === "admin" && u.role !== "admin") return false;
-      if (state.adminFilter === "banned" && !u.banned) return false;
-      return true;
-    });
-
-    els.adminUsersTbody.innerHTML = "";
-    if (filtered.length === 0) {
-      els.adminUsersTbody.innerHTML = `<tr><td colspan="6" class="list-empty">Kriterlere uyan kullanıcı bulunamadı.</td></tr>`;
-      return;
-    }
-
-    filtered.forEach((u) => {
-      const isMe = state.me && u.id === state.me.id;
-      const tr = document.createElement("tr");
-
-      let statusHtml = `<span class="status-badge offline">Çevrimdışı</span>`;
-      if (u.banned) statusHtml = `<span class="status-badge banned">Yasaklı</span>`;
-      else if (u.online) statusHtml = `<span class="status-badge active">Çevrimiçi</span>`;
-
-      tr.innerHTML = `
-        <td>
-          <div class="table-user-cell">
-            <div class="avatar small" style="background:${escapeHtml(u.avatarColor || "#6366f1")}">
-              ${escapeHtml(getInitials(u.displayName))}
-              <span class="status-dot ${u.online ? "online" : ""}"></span>
-            </div>
+      els.adminUsersList.innerHTML = "";
+      (data.users || []).forEach((u) => {
+        const isMe = state.me && u.id === state.me.id;
+        const card = document.createElement("div");
+        card.className = "m-row-card";
+        card.innerHTML = `
+          <div class="m-row-left">
+            <div class="avatar sm" style="background:${escapeHtml(u.avatarColor || "#00a884")}">${escapeHtml(getInitials(u.displayName))}</div>
             <div>
-              <div class="table-user-name">${escapeHtml(u.displayName)} ${isMe ? "(Sen)" : ""}</div>
-              <div class="table-user-handle">@${escapeHtml(u.username)}</div>
+              <div class="m-row-title">${escapeHtml(u.displayName)} ${isMe ? "(Sen)" : ""}</div>
+              <div class="m-row-sub">@${escapeHtml(u.username)} • ${u.banned ? "Yasaklı" : (u.online ? "Çevrimiçi" : "Çevrimdışı")} • ${u.messageCount || 0} mesaj</div>
             </div>
           </div>
-        </td>
-        <td><span class="role-badge ${u.role === "admin" ? "admin" : ""}">${u.role === "admin" ? "Admin" : "Üye"}</span></td>
-        <td>${statusHtml}</td>
-        <td>${u.messageCount || 0}</td>
-        <td>${formatDateShort(u.createdAt)}</td>
-        <td class="text-right"></td>
-      `;
+          <div class="m-row-actions"></div>
+        `;
+        const act = card.querySelector(".m-row-actions");
+        if (!isMe) {
+          const dm = document.createElement("button");
+          dm.className = "btn-secondary btn-xs"; dm.textContent = "Mesaj";
+          dm.addEventListener("click", () => { state.users.set(u.id, u); openConversation(makeDmId(state.me.id, u.id)); });
+          act.appendChild(dm);
 
-      const actionCell = tr.lastElementChild;
-      const actionsWrap = document.createElement("div");
-      actionsWrap.className = "table-actions";
-
-      if (!isMe) {
-        if (!u.banned) {
-          const dmBtn = document.createElement("button");
-          dmBtn.type = "button";
-          dmBtn.className = "btn-secondary btn-sm";
-          dmBtn.textContent = "DM";
-          dmBtn.addEventListener("click", () => {
-            state.users.set(u.id, u);
-            if (u.online) state.onlineIds.add(u.id);
-            openConversation(makeDmId(state.me.id, u.id));
+          const ban = document.createElement("button");
+          ban.className = u.banned ? "btn-secondary btn-xs" : "btn-danger-outline btn-xs";
+          ban.textContent = u.banned ? "Aç" : "Yasakla";
+          ban.addEventListener("click", async () => {
+            await api(`/api/admin/users/${encodeURIComponent(u.id)}/ban`, { method: "PUT", body: { banned: !u.banned } });
+            loadAdminPanel();
           });
-          actionsWrap.appendChild(dmBtn);
-        }
+          act.appendChild(ban);
 
-        const banBtn = document.createElement("button");
-        banBtn.type = "button";
-        banBtn.className = u.banned ? "btn-secondary btn-sm" : "btn-danger-outline btn-sm";
-        banBtn.textContent = u.banned ? "Yasağı Kaldır" : "Yasakla";
-        banBtn.addEventListener("click", async () => {
-          try {
-            await api(`/api/admin/users/${encodeURIComponent(u.id)}/ban`, {
-              method: "PUT",
-              body: { banned: !u.banned }
-            });
-            showToast(u.banned ? `${u.displayName} yasağı kaldırıldı.` : `${u.displayName} yasaklandı.`, "success");
-            loadAdminPanel();
-          } catch (err) {
-            showToast(err.message, "error");
-          }
-        });
-        actionsWrap.appendChild(banBtn);
-
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "btn-danger-outline btn-sm";
-        delBtn.textContent = "Sil";
-        delBtn.addEventListener("click", async () => {
-          if (!confirm(`"${u.displayName}" (@${u.username}) kullanıcısını ve mesajlarını kalıcı olarak silmek istiyor musun?`)) return;
-          try {
+          const del = document.createElement("button");
+          del.className = "btn-danger-outline btn-xs"; del.textContent = "Sil";
+          del.addEventListener("click", async () => {
+            if (!confirm(`@${u.username} silinsin mi?`)) return;
             await api(`/api/admin/users/${encodeURIComponent(u.id)}`, { method: "DELETE" });
-            showToast(`${u.displayName} silindi.`, "success");
             loadAdminPanel();
-          } catch (err) {
-            showToast(err.message, "error");
-          }
-        });
-        actionsWrap.appendChild(delBtn);
-      } else {
-        actionsWrap.innerHTML = `<span class="table-user-handle">Aktif Yönetici</span>`;
-      }
-
-      actionCell.appendChild(actionsWrap);
-      els.adminUsersTbody.appendChild(tr);
-    });
+          });
+          act.appendChild(del);
+        }
+        els.adminUsersList.appendChild(card);
+      });
+    } catch (err) { showToast(err.message, "error"); }
   }
 
-  // ================= CHAT ACTIONS =================
-  function sendTyping(isTyping) {
-    if (!state.activeConvId) return;
-    if (state.isCurrentlyTyping === isTyping) return;
-    state.isCurrentlyTyping = isTyping;
-    wsSend({ type: "typing", conversationId: state.activeConvId, isTyping });
+  // ================= COMPOSER =================
+  function sendTyping(flag) {
+    if (!state.activeConvId || state.isCurrentlyTyping === flag) return;
+    state.isCurrentlyTyping = flag;
+    wsSend({ type: "typing", conversationId: state.activeConvId, isTyping: flag });
   }
 
   async function sendMessage() {
@@ -1596,74 +1104,20 @@
       text,
       imageData
     };
-
     els.messageInput.value = "";
-    autoResizeTextarea();
-    clearPendingImage();
-    sendTyping(false);
-
-    if (!wsSend(payload)) {
-      try {
-        await api("/api/messages", { method: "POST", body: payload });
-      } catch (err) {
-        showToast(err.message, "error");
-      }
-    }
-  }
-
-  async function deleteMessage(messageId) {
-    if (!wsSend({ type: "delete_message", messageId })) {
-      try {
-        await api(`/api/messages/${encodeURIComponent(messageId)}`, { method: "DELETE" });
-      } catch (err) {
-        showToast(err.message, "error");
-      }
-    }
-  }
-
-  function handleImageFile(file) {
-    if (!file) return;
-    if (!/^image\/(png|jpeg|jpg|gif|webp)$/.test(file.type)) {
-      showToast("Yalnızca PNG, JPG, GIF veya WEBP görselleri desteklenir.", "error");
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      showToast("Görsel en fazla 2 MB olabilir.", "error");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      state.pendingImageData = reader.result;
-      els.imagePreviewThumb.src = reader.result;
-      els.imagePreviewName.textContent = file.name || "Yapıştırılan görsel";
-      els.imagePreviewBar.classList.remove("hidden");
-      els.messageInput.focus();
-    };
-    reader.readAsDataURL(file);
-  }
-
-  function clearPendingImage() {
+    els.messageInput.style.height = "auto";
     state.pendingImageData = "";
     els.fileInput.value = "";
     els.imagePreviewBar.classList.add("hidden");
+    sendTyping(false);
+
+    if (!wsSend(payload)) {
+      try { await api("/api/messages", { method: "POST", body: payload }); }
+      catch (err) { showToast(err.message, "error"); }
+    }
   }
 
-  function autoResizeTextarea() {
-    els.messageInput.style.height = "auto";
-    els.messageInput.style.height = Math.min(els.messageInput.scrollHeight, 130) + "px";
-  }
-
-  function openLightbox(src) {
-    els.lightboxImg.src = src;
-    els.lightboxModal.classList.remove("hidden");
-  }
-
-  function closeLightbox() {
-    els.lightboxModal.classList.add("hidden");
-    els.lightboxImg.src = "";
-  }
-
-  // ================= WEBRTC VOICE & VIDEO CALLING =================
+  // ================= WEBRTC MOBILE CALLING (WITH FRONT/REAR FLIP) =================
   const RTC_CONFIG = {
     iceServers: [
       { urls: "stun:stun.l.google.com:19302" },
@@ -1673,121 +1127,94 @@
   };
 
   const call = {
-    status: "idle", // idle | outgoing | incoming | connecting | active
+    status: "idle",
     callId: null,
     peerUserId: null,
     callType: "audio",
     isInitiator: false,
+    facingMode: "user",
     pc: null,
     localStream: null,
-    screenStream: null,
     remoteStream: null,
     pendingIce: [],
     micMuted: false,
     camOff: false,
-    minimized: false,
     connectedAt: 0,
     timerInterval: null,
     ringTimeout: null,
     ringtoneInterval: null
   };
 
-  function formatDuration(seconds) {
-    const s = Math.max(0, Math.floor(seconds));
-    const mm = String(Math.floor(s / 60)).padStart(2, "0");
-    const ss = String(s % 60).padStart(2, "0");
-    return `${mm}:${ss}`;
+  function formatDuration(s) {
+    const n = Math.max(0, Math.floor(s));
+    return `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
   }
 
   function stopCallTones() {
-    if (call.ringtoneInterval) {
-      clearInterval(call.ringtoneInterval);
-      call.ringtoneInterval = null;
-    }
+    if (call.ringtoneInterval) { clearInterval(call.ringtoneInterval); call.ringtoneInterval = null; }
   }
 
   function playTonePattern(kind) {
     stopCallTones();
     if (!state.soundEnabled) return;
-    const playOnce = () => {
+    const once = () => {
       try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return;
-        const ctx = new AudioCtx();
-        const now = ctx.currentTime;
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        const ctx = new AC(), now = ctx.currentTime;
         if (kind === "incoming") {
-          [523.25, 659.25, 783.99].forEach((freq, idx) => {
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = "sine";
-            osc.frequency.setValueAtTime(freq, now + idx * 0.14);
-            gain.gain.setValueAtTime(0.08, now + idx * 0.14);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.18);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start(now + idx * 0.14);
-            osc.stop(now + idx * 0.14 + 0.19);
+          [523.25, 659.25, 783.99].forEach((f, i) => {
+            const o = ctx.createOscillator(), g = ctx.createGain();
+            o.frequency.setValueAtTime(f, now + i * 0.14);
+            g.gain.setValueAtTime(0.08, now + i * 0.14);
+            g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.18);
+            o.connect(g); g.connect(ctx.destination);
+            o.start(now + i * 0.14); o.stop(now + i * 0.14 + 0.19);
           });
         } else {
-          // Outgoing soft dial tone
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = "sine";
-          osc.frequency.setValueAtTime(425, now);
-          gain.gain.setValueAtTime(0.045, now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.start(now);
-          osc.stop(now + 0.68);
+          const o = ctx.createOscillator(), g = ctx.createGain();
+          o.frequency.setValueAtTime(425, now);
+          g.gain.setValueAtTime(0.045, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+          o.connect(g); g.connect(ctx.destination);
+          o.start(now); o.stop(now + 0.68);
         }
       } catch (_) { }
     };
-    playOnce();
-    call.ringtoneInterval = setInterval(playOnce, kind === "incoming" ? 2100 : 2600);
+    once();
+    call.ringtoneInterval = setInterval(once, kind === "incoming" ? 2100 : 2600);
   }
 
-  async function acquireLocalMedia(wantVideo) {
+  async function acquireMedia(wantVideo) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      showToast("Tarayıcı kamera/mikrofon erişimini desteklemiyor (HTTPS veya localhost gerekir).", "error");
+      showToast("Kamera/mikrofon için HTTPS bağlantısı gerekir.", "error");
       return null;
     }
     if (wantVideo) {
       try {
-        return await navigator.mediaDevices.getUserMedia({
-          audio: true,
-          video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }
-        });
+        return await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode: call.facingMode } });
       } catch (_) {
-        showToast("Kameraya erişilemedi; sesli arama olarak devam ediliyor.", "error");
+        showToast("Kameraya erişilemedi; sesli arama devam ediyor.", "error");
       }
     }
-    try {
-      return await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-    } catch (_) {
-      showToast("Mikrofon bulunamadı veya izin verilmedi — dinleme/izleme modundasınız.", "error");
-      return null;
-    }
+    try { return await navigator.mediaDevices.getUserMedia({ audio: true, video: false }); }
+    catch (_) { showToast("Mikrofon bulunamadı — dinleme modundasınız.", "error"); return null; }
   }
 
-  function updateCallControlsUI() {
+  function updateCallUI() {
     els.btnCallMute.classList.toggle("active-off", call.micMuted);
     els.iconMicOn.classList.toggle("hidden", call.micMuted);
     els.iconMicOff.classList.toggle("hidden", !call.micMuted);
 
-    const hasVideo = !!(call.localStream && call.localStream.getVideoTracks().length > 0 && !call.camOff) || !!call.screenStream;
-    els.btnCallCam.classList.toggle("active-off", !hasVideo);
-    els.iconCamOn.classList.toggle("hidden", !hasVideo);
-    els.iconCamOff.classList.toggle("hidden", hasVideo);
-    els.btnCallScreen.classList.toggle("active-on", !!call.screenStream);
+    const hasVid = !!(call.localStream && call.localStream.getVideoTracks().length > 0 && !call.camOff);
+    els.btnCallCam.classList.toggle("active-off", !hasVid);
+    els.iconCamOn.classList.toggle("hidden", !hasVid);
+    els.iconCamOff.classList.toggle("hidden", hasVid);
+    els.btnCallFlip.classList.toggle("hidden", !hasVid);
 
-    if (call.screenStream) {
-      els.localVideo.srcObject = call.screenStream;
-      els.localVideo.classList.add("screen-mode");
-      els.localVideo.classList.remove("hidden");
-    } else if (hasVideo && call.localStream) {
+    if (hasVid) {
       els.localVideo.srcObject = call.localStream;
-      els.localVideo.classList.remove("screen-mode");
+      els.localVideo.classList.toggle("rear-cam", call.facingMode === "environment");
       els.localVideo.classList.remove("hidden");
     } else {
       els.localVideo.classList.add("hidden");
@@ -1795,45 +1222,37 @@
     }
   }
 
-  function updateRemoteVideoVisibility() {
-    const hasRemoteVideo = !!(
-      call.remoteStream &&
-      call.remoteStream.getVideoTracks().some((t) => t.readyState === "live" && !t.muted)
-    );
-    els.remoteVideo.classList.toggle("hidden", !hasRemoteVideo);
-    els.callVoiceStage.classList.toggle("hidden", hasRemoteVideo);
+  function updateRemoteVideoUI() {
+    const has = !!(call.remoteStream && call.remoteStream.getVideoTracks().some((t) => t.readyState === "live" && !t.muted));
+    els.remoteVideo.classList.toggle("hidden", !has);
+    els.callVoiceStage.classList.toggle("hidden", has);
   }
 
-  function setCallStatusText(text) {
-    els.callTopStatus.textContent = text;
-    els.callStageSub.textContent = text;
-    els.callMiniTimer.textContent = text;
+  function setCallStatus(txt) {
+    els.callTopStatus.textContent = txt;
+    els.callStageSub.textContent = txt;
+    els.callMiniTimer.textContent = txt;
   }
 
-  function showCallOverlayForPeer(peerId, statusText) {
+  function openCallOverlay(peerId, txt) {
     const peer = state.users.get(peerId) || { displayName: "Kullanıcı", avatarColor: "#00a884" };
     els.callTopName.textContent = peer.displayName;
     els.callStageName.textContent = peer.displayName;
     els.callMiniTitle.textContent = peer.displayName;
     els.callStageAvatar.style.background = peer.avatarColor || "#00a884";
     els.callStageAvatar.textContent = getInitials(peer.displayName);
-    setCallStatusText(statusText);
-
-    call.minimized = false;
+    setCallStatus(txt);
     els.incomingCallModal.classList.add("hidden");
     els.callMiniBar.classList.add("hidden");
     els.callOverlay.classList.remove("hidden");
-    updateCallControlsUI();
-    updateRemoteVideoVisibility();
+    updateCallUI();
+    updateRemoteVideoUI();
   }
 
   function startCallTimer() {
     if (call.timerInterval) return;
     call.connectedAt = Date.now();
-    const tick = () => {
-      const elapsed = Math.floor((Date.now() - call.connectedAt) / 1000);
-      setCallStatusText(formatDuration(elapsed));
-    };
+    const tick = () => setCallStatus(formatDuration((Date.now() - call.connectedAt) / 1000));
     tick();
     call.timerInterval = setInterval(tick, 1000);
   }
@@ -1844,134 +1263,75 @@
     call.remoteStream = new MediaStream();
     els.remoteAudio.srcObject = call.remoteStream;
     els.remoteVideo.srcObject = call.remoteStream;
-
-    if (call.localStream) {
-      call.localStream.getTracks().forEach((track) => pc.addTrack(track, call.localStream));
-    }
+    if (call.localStream) call.localStream.getTracks().forEach((t) => pc.addTrack(t, call.localStream));
 
     pc.onicecandidate = (e) => {
       if (e.candidate && call.peerUserId && call.callId) {
-        wsSend({
-          type: "webrtc_ice",
-          targetUserId: call.peerUserId,
-          callId: call.callId,
-          candidate: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate
-        });
+        wsSend({ type: "webrtc_ice", targetUserId: call.peerUserId, callId: call.callId, candidate: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate });
       }
     };
-
     pc.ontrack = (e) => {
-      const streams = e.streams;
-      if (streams && streams[0]) {
-        streams[0].getTracks().forEach((t) => {
-          if (!call.remoteStream.getTracks().some((x) => x.id === t.id)) {
-            call.remoteStream.addTrack(t);
-          }
-        });
-      } else if (e.track) {
-        call.remoteStream.addTrack(e.track);
-      }
+      const s = e.streams && e.streams[0];
+      if (s) s.getTracks().forEach((t) => { if (!call.remoteStream.getTracks().some((x) => x.id === t.id)) call.remoteStream.addTrack(t); });
+      else if (e.track) call.remoteStream.addTrack(e.track);
       if (e.track && e.track.kind === "video") {
-        e.track.onmute = updateRemoteVideoVisibility;
-        e.track.onunmute = updateRemoteVideoVisibility;
-        e.track.onended = updateRemoteVideoVisibility;
+        e.track.onmute = updateRemoteVideoUI; e.track.onunmute = updateRemoteVideoUI; e.track.onended = updateRemoteVideoUI;
       }
       els.remoteAudio.play().catch(() => {});
       els.remoteVideo.play().catch(() => {});
-      updateRemoteVideoVisibility();
+      updateRemoteVideoUI();
     };
-
-    pc.onconnectionstatechange = () => {
-      const st = pc.connectionState;
-      if (st === "connected") {
-        call.status = "active";
-        stopCallTones();
+    const onConn = () => {
+      if (pc.connectionState === "connected" || pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
+        call.status = "active"; stopCallTones();
         if (call.ringTimeout) { clearTimeout(call.ringTimeout); call.ringTimeout = null; }
         startCallTimer();
-      } else if (st === "failed" || st === "disconnected") {
-        if (call.status === "active" || call.status === "connecting") {
-          showToast("Görüşme bağlantısı kesildi.", "error");
-          endCall(true);
-        }
+      } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+        if (call.status === "active" || call.status === "connecting") endCall(true);
       }
     };
-
-    pc.oniceconnectionstatechange = () => {
-      if ((pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") && call.status !== "active") {
-        call.status = "active";
-        stopCallTones();
-        if (call.ringTimeout) { clearTimeout(call.ringTimeout); call.ringTimeout = null; }
-        startCallTimer();
-      }
-    };
-
+    pc.onconnectionstatechange = onConn;
+    pc.oniceconnectionstatechange = onConn;
     return pc;
   }
 
-  async function flushPendingIce() {
+  async function flushIce() {
     if (!call.pc || !call.pc.remoteDescription) return;
     while (call.pendingIce.length > 0) {
-      const cand = call.pendingIce.shift();
-      try { await call.pc.addIceCandidate(new RTCIceCandidate(cand)); } catch (_) { }
+      try { await call.pc.addIceCandidate(new RTCIceCandidate(call.pendingIce.shift())); } catch (_) { }
     }
   }
 
-  function logCallSummaryMessage(peerId, summaryText) {
-    if (!state.me || !peerId || !summaryText) return;
-    wsSend({
-      type: "send_message",
-      conversationId: makeDmId(state.me.id, peerId),
-      recipientId: peerId,
-      text: summaryText
-    });
+  function logCallMsg(peerId, txt) {
+    if (state.me && peerId) wsSend({ type: "send_message", conversationId: makeDmId(state.me.id, peerId), recipientId: peerId, text: txt });
   }
 
-  async function startCall(targetUserId, callType) {
-    if (!state.me || !targetUserId || targetUserId === state.me.id) return;
-    if (call.status !== "idle") {
-      showToast("Zaten aktif bir görüşmedesiniz.", "error");
-      return;
-    }
-    if (!state.onlineIds.has(targetUserId)) {
-      showToast("Kullanıcı şu an çevrimdışı.", "error");
-      return;
-    }
+  async function startCall(targetId, callType) {
+    if (!state.me || !targetId || call.status !== "idle") return;
+    if (!state.onlineIds.has(targetId)) { showToast("Kullanıcı şu an çevrimdışı.", "error"); return; }
 
     call.status = "outgoing";
     call.callId = "c_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
-    call.peerUserId = targetUserId;
+    call.peerUserId = targetId;
     call.callType = callType === "video" ? "video" : "audio";
     call.isInitiator = true;
+    call.facingMode = "user";
     call.micMuted = false;
     call.camOff = call.callType !== "video";
     call.pendingIce = [];
     call.connectedAt = 0;
 
-    showCallOverlayForPeer(targetUserId, call.callType === "video" ? "Görüntülü aranıyor..." : "Sesli aranıyor...");
-    call.localStream = await acquireLocalMedia(call.callType === "video");
-    if (call.status !== "outgoing") {
-      cleanupCallResources();
-      return;
-    }
-    if (!call.localStream || call.localStream.getVideoTracks().length === 0) {
-      call.camOff = true;
-    }
-    updateCallControlsUI();
+    openCallOverlay(targetId, call.callType === "video" ? "Görüntülü aranıyor..." : "Sesli aranıyor...");
+    call.localStream = await acquireMedia(call.callType === "video");
+    if (call.status !== "outgoing") { cleanupCall(); return; }
+    if (!call.localStream || call.localStream.getVideoTracks().length === 0) call.camOff = true;
+    updateCallUI();
 
-    wsSend({
-      type: "call_invite",
-      targetUserId: targetUserId,
-      callId: call.callId,
-      callType: call.callType
-    });
-
+    wsSend({ type: "call_invite", targetUserId: targetId, callId: call.callId, callType: call.callType });
     playTonePattern("outgoing");
-
     call.ringTimeout = setTimeout(() => {
       if (call.status === "outgoing") {
-        const icon = call.callType === "video" ? "📹" : "📞";
-        const label = call.callType === "video" ? "Cevapsız görüntülü arama" : "Cevapsız sesli arama";
-        logCallSummaryMessage(call.peerUserId, `${icon} ${label}`);
+        logCallMsg(call.peerUserId, call.callType === "video" ? "📹 Cevapsız görüntülü arama" : "📞 Cevapsız sesli arama");
         showToast("Arama yanıtlanmadı.");
         endCall(true);
       }
@@ -1981,184 +1341,56 @@
   async function acceptIncomingCall() {
     if (call.status !== "incoming") return;
     stopCallTones();
-    if (call.ringTimeout) { clearTimeout(call.ringTimeout); call.ringTimeout = null; }
-
     call.status = "connecting";
     call.micMuted = false;
+    call.facingMode = "user";
     call.camOff = call.callType !== "video";
-    showCallOverlayForPeer(call.peerUserId, "Bağlanıyor...");
-
-    call.localStream = await acquireLocalMedia(call.callType === "video");
-    if (call.status !== "connecting") {
-      cleanupCallResources();
-      return;
-    }
-    if (!call.localStream || call.localStream.getVideoTracks().length === 0) {
-      call.camOff = true;
-    }
-    updateCallControlsUI();
+    openCallOverlay(call.peerUserId, "Bağlanıyor...");
+    call.localStream = await acquireMedia(call.callType === "video");
+    if (call.status !== "connecting") { cleanupCall(); return; }
+    if (!call.localStream || call.localStream.getVideoTracks().length === 0) call.camOff = true;
+    updateCallUI();
     createPeerConnection();
-
-    wsSend({
-      type: "call_accept",
-      targetUserId: call.peerUserId,
-      callId: call.callId
-    });
+    wsSend({ type: "call_accept", targetUserId: call.peerUserId, callId: call.callId });
   }
 
-  function rejectIncomingCall(reason) {
-    if (call.status !== "incoming") return;
-    wsSend({
-      type: "call_reject",
-      targetUserId: call.peerUserId,
-      callId: call.callId,
-      reason: reason || "declined"
-    });
-    cleanupCallResources();
+  function endCall(notify) {
+    const peerId = call.peerUserId, cid = call.callId, init = call.isInitiator;
+    const dur = call.connectedAt ? Math.floor((Date.now() - call.connectedAt) / 1000) : 0;
+    const label = call.callType === "video" ? "📹 Görüntülü arama" : "📞 Sesli arama";
+    if (notify && peerId && cid) wsSend({ type: "call_end", targetUserId: peerId, callId: cid });
+    if (init && call.connectedAt && peerId) logCallMsg(peerId, `${label} • ${formatDuration(dur)}`);
+    cleanupCall();
   }
 
-  function endCall(notifyPeer) {
-    const peerId = call.peerUserId;
-    const callId = call.callId;
-    const wasInitiator = call.isInitiator;
-    const wasConnected = call.connectedAt > 0;
-    const durationSec = wasConnected ? Math.floor((Date.now() - call.connectedAt) / 1000) : 0;
-    const typeLabel = call.callType === "video" ? "📹 Görüntülü arama" : "📞 Sesli arama";
-
-    if (notifyPeer && peerId && callId) {
-      wsSend({ type: "call_end", targetUserId: peerId, callId: callId });
-    }
-    if (wasInitiator && wasConnected && peerId) {
-      logCallSummaryMessage(peerId, `${typeLabel} • ${formatDuration(durationSec)}`);
-    }
-
-    cleanupCallResources();
-  }
-
-  function cleanupCallResources() {
+  function cleanupCall() {
     stopCallTones();
     if (call.timerInterval) { clearInterval(call.timerInterval); call.timerInterval = null; }
     if (call.ringTimeout) { clearTimeout(call.ringTimeout); call.ringTimeout = null; }
-
-    if (call.pc) {
-      try { call.pc.close(); } catch (_) { }
-      call.pc = null;
-    }
-    if (call.localStream) {
-      call.localStream.getTracks().forEach((t) => t.stop());
-      call.localStream = null;
-    }
-    if (call.screenStream) {
-      call.screenStream.getTracks().forEach((t) => t.stop());
-      call.screenStream = null;
-    }
-    call.remoteStream = null;
-    call.pendingIce = [];
-    call.status = "idle";
-    call.callId = null;
-    call.peerUserId = null;
-    call.connectedAt = 0;
-    call.minimized = false;
-
-    els.remoteVideo.srcObject = null;
-    els.remoteAudio.srcObject = null;
-    els.localVideo.srcObject = null;
-    els.incomingCallModal.classList.add("hidden");
-    els.callOverlay.classList.add("hidden");
-    els.callMiniBar.classList.add("hidden");
+    if (call.pc) { try { call.pc.close(); } catch (_) { } call.pc = null; }
+    if (call.localStream) { call.localStream.getTracks().forEach((t) => t.stop()); call.localStream = null; }
+    call.remoteStream = null; call.pendingIce = []; call.status = "idle"; call.callId = null; call.peerUserId = null; call.connectedAt = 0;
+    els.remoteVideo.srcObject = null; els.remoteAudio.srcObject = null; els.localVideo.srcObject = null;
+    els.incomingCallModal.classList.add("hidden"); els.callOverlay.classList.add("hidden"); els.callMiniBar.classList.add("hidden");
   }
 
-  async function toggleCallMute() {
+  async function flipCamera() {
     if (!call.localStream) return;
-    const audioTracks = call.localStream.getAudioTracks();
-    if (audioTracks.length === 0) {
-      showToast("Mikrofon bulunamadı.", "error");
-      return;
-    }
-    call.micMuted = !call.micMuted;
-    audioTracks.forEach((t) => { t.enabled = !call.micMuted; });
-    updateCallControlsUI();
-  }
-
-  async function toggleCallCamera() {
-    if (call.screenStream) {
-      stopScreenShare();
-      return;
-    }
-    const videoTracks = call.localStream ? call.localStream.getVideoTracks() : [];
-    if (videoTracks.length > 0) {
-      call.camOff = !call.camOff;
-      videoTracks.forEach((t) => { t.enabled = !call.camOff; });
-      updateCallControlsUI();
-      return;
-    }
-
-    // Started as audio-only; try enabling camera mid-call
+    const nextFacing = call.facingMode === "user" ? "environment" : "user";
     try {
-      const camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
-      const camTrack = camStream.getVideoTracks()[0];
-      if (!call.localStream) call.localStream = new MediaStream();
-      call.localStream.addTrack(camTrack);
-      call.camOff = false;
+      const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: nextFacing } });
+      const newTrack = s.getVideoTracks()[0];
+      call.localStream.getVideoTracks().forEach((t) => { t.stop(); call.localStream.removeTrack(t); });
+      call.localStream.addTrack(newTrack);
+      call.facingMode = nextFacing;
       if (call.pc) {
-        const sender = call.pc.getSenders().find((s) => s.track && s.track.kind === "video");
-        if (sender) {
-          await sender.replaceTrack(camTrack);
-        } else {
-          call.pc.addTrack(camTrack, call.localStream);
-          const offer = await call.pc.createOffer();
-          await call.pc.setLocalDescription(offer);
-          wsSend({ type: "webrtc_offer", targetUserId: call.peerUserId, callId: call.callId, sdp: offer });
-        }
+        const sender = call.pc.getSenders().find((x) => x.track && x.track.kind === "video");
+        if (sender) await sender.replaceTrack(newTrack);
       }
-      updateCallControlsUI();
+      updateCallUI();
     } catch (_) {
-      showToast("Kamera açılamadı.", "error");
+      showToast("Diğer kamera bulunamadı.", "error");
     }
-  }
-
-  async function toggleScreenShare() {
-    if (call.screenStream) {
-      stopScreenShare();
-      return;
-    }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-      showToast("Tarayıcınız ekran paylaşımını desteklemiyor.", "error");
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-      const screenTrack = stream.getVideoTracks()[0];
-      call.screenStream = stream;
-      screenTrack.onended = () => stopScreenShare();
-
-      if (call.pc) {
-        const sender = call.pc.getSenders().find((s) => s.track && s.track.kind === "video");
-        if (sender) {
-          await sender.replaceTrack(screenTrack);
-        } else {
-          call.pc.addTrack(screenTrack, stream);
-          const offer = await call.pc.createOffer();
-          await call.pc.setLocalDescription(offer);
-          wsSend({ type: "webrtc_offer", targetUserId: call.peerUserId, callId: call.callId, sdp: offer });
-        }
-      }
-      updateCallControlsUI();
-    } catch (_) { }
-  }
-
-  async function stopScreenShare() {
-    if (!call.screenStream) return;
-    call.screenStream.getTracks().forEach((t) => t.stop());
-    call.screenStream = null;
-    if (call.pc) {
-      const camTrack = call.localStream && call.localStream.getVideoTracks()[0];
-      const sender = call.pc.getSenders().find((s) => s.track && s.track.kind === "video");
-      if (sender) {
-        try { await sender.replaceTrack(camTrack || null); } catch (_) { }
-      }
-    }
-    updateCallControlsUI();
   }
 
   async function handleCallSignal(evt) {
@@ -2168,269 +1400,155 @@
           wsSend({ type: "call_reject", targetUserId: evt.fromUserId, callId: evt.callId, reason: "busy" });
           return;
         }
-        call.status = "incoming";
-        call.callId = evt.callId;
-        call.peerUserId = evt.fromUserId;
-        call.callType = evt.callType === "video" ? "video" : "audio";
-        call.isInitiator = false;
-        call.pendingIce = [];
-        call.connectedAt = 0;
-
-        const caller = state.users.get(evt.fromUserId) || { displayName: "Bir kullanıcı", avatarColor: "#00a884" };
-        els.incomingCallAvatar.style.background = caller.avatarColor || "#00a884";
-        els.incomingCallAvatar.textContent = getInitials(caller.displayName);
-        els.incomingCallName.textContent = caller.displayName;
+        call.status = "incoming"; call.callId = evt.callId; call.peerUserId = evt.fromUserId;
+        call.callType = evt.callType === "video" ? "video" : "audio"; call.isInitiator = false; call.pendingIce = []; call.connectedAt = 0;
+        const c = state.users.get(evt.fromUserId) || { displayName: "Bir kullanıcı", avatarColor: "#00a884" };
+        els.incomingCallAvatar.style.background = c.avatarColor || "#00a884";
+        els.incomingCallAvatar.textContent = getInitials(c.displayName);
+        els.incomingCallName.textContent = c.displayName;
         els.incomingCallType.textContent = call.callType === "video" ? "Gelen Görüntülü Arama..." : "Gelen Sesli Arama...";
         els.incomingCallModal.classList.remove("hidden");
         playTonePattern("incoming");
         break;
       }
-
       case "call_accept": {
         if (call.status !== "outgoing" || evt.callId !== call.callId) return;
         stopCallTones();
         if (call.ringTimeout) { clearTimeout(call.ringTimeout); call.ringTimeout = null; }
-        call.status = "connecting";
-        setCallStatusText("Bağlanıyor...");
+        call.status = "connecting"; setCallStatus("Bağlanıyor...");
         const pc = createPeerConnection();
-        try {
-          const offer = await pc.createOffer({
-            offerToReceiveAudio: true,
-            offerToReceiveVideo: true
-          });
-          await pc.setLocalDescription(offer);
-          wsSend({
-            type: "webrtc_offer",
-            targetUserId: call.peerUserId,
-            callId: call.callId,
-            sdp: offer
-          });
-        } catch (err) {
-          showToast("Bağlantı başlatılamadı.", "error");
-          endCall(true);
-        }
+        const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
+        await pc.setLocalDescription(offer);
+        wsSend({ type: "webrtc_offer", targetUserId: call.peerUserId, callId: call.callId, sdp: offer });
         break;
       }
-
       case "call_reject": {
         if (evt.callId !== call.callId) return;
-        const msg = evt.reason === "busy" ? "Kullanıcı başka bir görüşmede." : "Arama reddedildi.";
-        if (call.isInitiator && call.peerUserId) {
-          const icon = call.callType === "video" ? "📹" : "📞";
-          logCallSummaryMessage(call.peerUserId, `${icon} ${msg}`);
-        }
-        showToast(msg, "error");
-        cleanupCallResources();
+        const msg = evt.reason === "busy" ? "Kullanıcı meşgul." : "Arama reddedildi.";
+        if (call.isInitiator && call.peerUserId) logCallMsg(call.peerUserId, (call.callType === "video" ? "📹 " : "📞 ") + msg);
+        showToast(msg, "error"); cleanupCall();
         break;
       }
-
-      case "call_end": {
-        if (evt.callId && call.callId && evt.callId !== call.callId) return;
-        if (call.status !== "idle") {
-          showToast("Görüşme sonlandırıldı.");
-          cleanupCallResources();
-        }
+      case "call_end":
+        if (call.status !== "idle") { showToast("Görüşme sonlandırıldı."); cleanupCall(); }
         break;
-      }
-
-      case "call_error": {
+      case "call_error":
         showToast(evt.message || "Arama yapılamadı.", "error");
-        if (call.status === "outgoing") cleanupCallResources();
+        if (call.status === "outgoing") cleanupCall();
         break;
-      }
-
       case "webrtc_offer": {
         if (evt.callId !== call.callId || !evt.sdp) return;
         if (!call.pc) createPeerConnection();
-        try {
+        await call.pc.setRemoteDescription(new RTCSessionDescription(evt.sdp));
+        await flushIce();
+        const ans = await call.pc.createAnswer();
+        await call.pc.setLocalDescription(ans);
+        wsSend({ type: "webrtc_answer", targetUserId: call.peerUserId, callId: call.callId, sdp: ans });
+        break;
+      }
+      case "webrtc_answer":
+        if (evt.callId === call.callId && evt.sdp && call.pc) {
           await call.pc.setRemoteDescription(new RTCSessionDescription(evt.sdp));
-          await flushPendingIce();
-          const answer = await call.pc.createAnswer();
-          await call.pc.setLocalDescription(answer);
-          wsSend({
-            type: "webrtc_answer",
-            targetUserId: call.peerUserId,
-            callId: call.callId,
-            sdp: answer
-          });
-        } catch (_) {
-          showToast("Görüşme bağlantısı kurulamadı.", "error");
-          endCall(true);
+          await flushIce();
         }
         break;
-      }
-
-      case "webrtc_answer": {
-        if (evt.callId !== call.callId || !evt.sdp || !call.pc) return;
-        try {
-          await call.pc.setRemoteDescription(new RTCSessionDescription(evt.sdp));
-          await flushPendingIce();
-        } catch (_) { }
-        break;
-      }
-
-      case "webrtc_ice": {
-        if (evt.callId !== call.callId || !evt.candidate) return;
-        if (call.pc && call.pc.remoteDescription) {
-          try { await call.pc.addIceCandidate(new RTCIceCandidate(evt.candidate)); } catch (_) { }
-        } else {
-          call.pendingIce.push(evt.candidate);
+      case "webrtc_ice":
+        if (evt.callId === call.callId && evt.candidate) {
+          if (call.pc && call.pc.remoteDescription) { try { await call.pc.addIceCandidate(new RTCIceCandidate(evt.candidate)); } catch (_) { } }
+          else call.pendingIce.push(evt.candidate);
         }
         break;
-      }
     }
   }
 
-  // ================= EVENT LISTENERS =================
+  // ================= MODALS & EVENTS =================
+  function openAddContactModal() {
+    els.addContactUsername.value = "";
+    els.addContactError.classList.add("hidden");
+    els.addContactModal.classList.remove("hidden");
+    setTimeout(() => els.addContactUsername.focus(), 60);
+  }
+
   function bindEvents() {
-    els.tabLogin.addEventListener("click", () => switchAuthTab("login"));
-    els.tabRegister.addEventListener("click", () => switchAuthTab("register"));
+    els.tabLogin.addEventListener("click", () => { showAuthError(""); els.tabLogin.classList.add("active"); els.tabRegister.classList.remove("active"); els.loginForm.classList.remove("hidden"); els.registerForm.classList.add("hidden"); });
+    els.tabRegister.addEventListener("click", () => { showAuthError(""); els.tabRegister.classList.add("active"); els.tabLogin.classList.remove("active"); els.registerForm.classList.remove("hidden"); els.loginForm.classList.add("hidden"); });
+
+    els.serverUrlInput.value = state.serverUrl;
+    els.btnSaveServerUrl.addEventListener("click", () => {
+      state.serverUrl = els.serverUrlInput.value.trim().replace(/\/+$/, "");
+      localStorage.setItem("sohbet_server_url", state.serverUrl);
+      showToast(state.serverUrl ? "Sunucu kaydedildi: " + state.serverUrl : "Varsayılan sunucuya dönüldü.", "success");
+    });
 
     els.loginForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      showAuthError("");
-      const btn = $("login-submit");
-      btn.disabled = true;
+      e.preventDefault(); showAuthError("");
       try {
-        const res = await api("/api/auth/login", {
-          method: "POST",
-          body: { username: els.loginUsername.value.trim(), password: els.loginPassword.value }
-        });
-        state.token = res.token;
-        state.me = res.user;
+        const res = await api("/api/auth/login", { method: "POST", body: { username: els.loginUsername.value.trim(), password: els.loginPassword.value } });
+        state.token = res.token; state.me = res.user;
         saveStoredToken(res.token, els.loginRemember.checked);
         els.loginPassword.value = "";
         await enterApp();
-      } catch (err) {
-        showAuthError(err.message);
-      } finally {
-        btn.disabled = false;
-      }
+      } catch (err) { showAuthError(err.message); }
     });
 
     els.registerForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      showAuthError("");
-      const btn = $("reg-submit");
-      btn.disabled = true;
+      e.preventDefault(); showAuthError("");
       try {
         const res = await api("/api/auth/register", {
           method: "POST",
-          body: {
-            displayName: els.regDisplayName.value.trim(),
-            username: els.regUsername.value.trim(),
-            password: els.regPassword.value,
-            avatarColor: state.selectedRegColor
-          }
+          body: { displayName: els.regDisplayName.value.trim(), username: els.regUsername.value.trim(), password: els.regPassword.value, avatarColor: state.selectedRegColor }
         });
-        state.token = res.token;
-        state.me = res.user;
+        state.token = res.token; state.me = res.user;
         saveStoredToken(res.token, true);
         els.regPassword.value = "";
-        showToast(
-          res.user.role === "admin"
-            ? "İlk kullanıcı olarak Yönetici (Admin) yetkisiyle hesabınız oluşturuldu!"
-            : "Hesabınız oluşturuldu! Hoş geldiniz.",
-          "success"
-        );
+        showToast("Hesabın oluşturuldu!", "success");
         await enterApp();
-      } catch (err) {
-        showAuthError(err.message);
-      } finally {
-        btn.disabled = false;
-      }
+      } catch (err) { showAuthError(err.message); }
     });
 
     els.btnLogout.addEventListener("click", async () => {
       try { await api("/api/auth/logout", { method: "POST" }); } catch (_) { }
-      clearStoredToken();
-      state.token = null;
-      showAuthView();
-      showToast("Çıkış yapıldı.");
+      clearStoredToken(); state.token = null; showAuthView();
     });
 
-    // Main Navigation
-    els.navChat.addEventListener("click", () => switchMainView("chat"));
-    els.navAccount.addEventListener("click", () => switchMainView("account"));
-    els.navAdmin.addEventListener("click", () => switchMainView("admin"));
-    els.btnOpenProfile.addEventListener("click", () => {
-      if (state.me && state.me.role === "admin") switchMainView("account");
+    document.querySelectorAll("[data-mtab]").forEach((btn) => {
+      btn.addEventListener("click", () => switchTab(btn.getAttribute("data-mtab")));
     });
-    els.btnEmptyAccount.addEventListener("click", () => switchMainView("account"));
-    els.btnAccountBackChat.addEventListener("click", () => switchMainView("chat"));
-    els.btnAdminBackChat.addEventListener("click", () => switchMainView("chat"));
-    els.btnAccountMobileBack.addEventListener("click", () => els.appView.classList.remove("mobile-main-open"));
-    els.btnAdminMobileBack.addEventListener("click", () => els.appView.classList.remove("mobile-main-open"));
+
+    els.btnToggleSearch.addEventListener("click", () => {
+      els.topbarSearchWrap.classList.toggle("hidden");
+      if (!els.topbarSearchWrap.classList.contains("hidden")) els.sidebarSearch.focus();
+      else { state.searchQuery = ""; els.sidebarSearch.value = ""; renderChatsList(); renderContactsList(); }
+    });
+    els.btnCloseSearch.addEventListener("click", () => {
+      els.topbarSearchWrap.classList.add("hidden");
+      state.searchQuery = ""; els.sidebarSearch.value = ""; renderChatsList(); renderContactsList();
+    });
+    els.sidebarSearch.addEventListener("input", () => {
+      state.searchQuery = els.sidebarSearch.value;
+      renderChatsList(); renderContactsList();
+    });
 
     els.btnTheme.addEventListener("click", () => applyTheme(state.theme === "dark" ? "light" : "dark"));
-    els.accBtnTheme.addEventListener("click", () => applyTheme(state.theme === "dark" ? "light" : "dark"));
-
-    const toggleSound = () => {
-      state.soundEnabled = !state.soundEnabled;
-      localStorage.setItem("sohbet_sound", state.soundEnabled ? "on" : "off");
-      applySoundUI();
-      showToast(state.soundEnabled ? "Bildirim sesi açıldı." : "Bildirim sesi kapatıldı.");
-    };
-    els.btnSound.addEventListener("click", toggleSound);
-    els.accBtnSound.addEventListener("click", toggleSound);
-
     els.btnSecondAccount.addEventListener("click", () => window.open("/?multi=1", "_blank"));
-    els.accBtnSecond.addEventListener("click", () => window.open("/?multi=1", "_blank"));
-
-    els.sidebarSearch.addEventListener("input", () => {
-      state.sidebarQuery = els.sidebarSearch.value;
-      renderSidebar();
-    });
-
-    els.stabChats.addEventListener("click", () => {
-      state.sidebarTab = "chats";
-      els.stabChats.classList.add("active");
-      els.stabPeople.classList.remove("active");
-      renderSidebar();
-    });
-
-    els.stabPeople.addEventListener("click", () => {
-      state.sidebarTab = "people";
-      els.stabPeople.classList.add("active");
-      els.stabChats.classList.remove("active");
-      renderSidebar();
-    });
-
-    const openAddContactModal = () => {
-      els.addContactUsername.value = "";
-      els.addContactError.classList.add("hidden");
-      els.addContactError.textContent = "";
-      els.addContactModal.classList.remove("hidden");
-      setTimeout(() => els.addContactUsername.focus(), 50);
-    };
-    const closeAddContactModal = () => els.addContactModal.classList.add("hidden");
-
-    els.btnOpenAddContact.addEventListener("click", openAddContactModal);
-    els.btnEmptyAddContact.addEventListener("click", openAddContactModal);
-    els.btnCloseAddContact.addEventListener("click", closeAddContactModal);
-    els.btnCancelAddContact.addEventListener("click", closeAddContactModal);
-    els.addContactModal.addEventListener("click", (e) => { if (e.target === els.addContactModal) closeAddContactModal(); });
     els.btnCopyMyHandle.addEventListener("click", copyMyHandle);
     els.btnModalCopyHandle.addEventListener("click", copyMyHandle);
 
+    els.fabAddContact.addEventListener("click", openAddContactModal);
+    els.btnCloseAddContact.addEventListener("click", () => els.addContactModal.classList.add("hidden"));
+    els.addContactModal.addEventListener("click", (e) => { if (e.target === els.addContactModal) els.addContactModal.classList.add("hidden"); });
+
     els.addContactForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      els.addContactError.classList.add("hidden");
+      e.preventDefault(); els.addContactError.classList.add("hidden");
       const raw = els.addContactUsername.value.trim().replace(/^@+/, "");
       if (!raw) return;
       try {
-        const res = await api("/api/contacts", {
-          method: "POST",
-          body: { username: raw }
-        });
-        if (res.user) {
-          state.users.set(res.user.id, res.user);
-          if (res.user.online) state.onlineIds.add(res.user.id);
-        }
-        if (state.me) state.me.contactIds = res.contactIds || [];
-        closeAddContactModal();
-        showToast(`${res.user.displayName} kişilerine eklendi!`, "success");
-        renderSidebar();
+        const res = await api("/api/contacts", { method: "POST", body: { username: raw } });
+        if (res.user) { state.users.set(res.user.id, res.user); if (res.user.online) state.onlineIds.add(res.user.id); }
+        state.me.contactIds = res.contactIds || [];
+        els.addContactModal.classList.add("hidden");
+        showToast(`${res.user.displayName} eklendi!`, "success");
+        renderChatsList(); renderContactsList();
         openConversation(makeDmId(state.me.id, res.user.id));
       } catch (err) {
         els.addContactError.textContent = err.message;
@@ -2438,282 +1556,171 @@
       }
     });
 
-    els.btnEmptyPeople.addEventListener("click", () => els.stabPeople.click());
-    els.btnMobileBack.addEventListener("click", () => els.appView.classList.remove("mobile-main-open"));
+    els.btnChatBack.addEventListener("click", closeChatScreen);
+    els.btnChatInfo.addEventListener("click", openInfoSheet);
+    els.btnInfoBack.addEventListener("click", () => els.infoSheet.classList.add("hidden"));
 
-    // Right Info Panel Toggle
-    els.btnToggleInfo.addEventListener("click", () => {
-      state.infoPanelOpen = !state.infoPanelOpen;
-      applyInfoPanelVisibility();
-      if (state.infoPanelOpen) renderInfoPanel();
-    });
-    els.btnCloseInfo.addEventListener("click", () => {
-      state.infoPanelOpen = false;
-      applyInfoPanelVisibility();
+    // Android physical back button support
+    window.addEventListener("popstate", () => {
+      if (!els.infoSheet.classList.contains("hidden")) { els.infoSheet.classList.add("hidden"); return; }
+      if (!els.chatScreen.classList.contains("hidden")) closeChatScreen();
     });
 
-    // Account Panel Sub-Tabs
-    document.querySelectorAll("[data-acctab]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const tab = btn.getAttribute("data-acctab");
-        state.accountTab = tab;
-        document.querySelectorAll("[data-acctab]").forEach((b) => b.classList.toggle("active", b === btn));
-        ["profile", "security", "sessions", "blocked"].forEach((name) => {
-          $("acctab-" + name).classList.toggle("hidden", name !== tab);
-        });
-      });
+    // Composer
+    els.composerForm.addEventListener("submit", (e) => { e.preventDefault(); sendMessage(); });
+    els.messageInput.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } });
+    els.messageInput.addEventListener("input", () => {
+      els.messageInput.style.height = "auto";
+      els.messageInput.style.height = Math.min(els.messageInput.scrollHeight, 110) + "px";
+      if (els.messageInput.value.trim()) {
+        sendTyping(true);
+        clearTimeout(state.typingTimeout);
+        state.typingTimeout = setTimeout(() => sendTyping(false), 2000);
+      } else sendTyping(false);
     });
 
-    els.accDisplayName.addEventListener("input", updateAccountPreview);
-    els.accBio.addEventListener("input", updateAccountPreview);
+    els.btnAttach.addEventListener("click", () => els.fileInput.click());
+    els.fileInput.addEventListener("change", () => {
+      const f = els.fileInput.files && els.fileInput.files[0];
+      if (!f) return;
+      if (f.size > 2 * 1024 * 1024) { showToast("En fazla 2 MB fotoğraf seçebilirsin.", "error"); return; }
+      const r = new FileReader();
+      r.onload = () => {
+        state.pendingImageData = r.result;
+        els.imagePreviewThumb.src = r.result;
+        els.imagePreviewName.textContent = f.name || "Fotoğraf";
+        els.imagePreviewBar.classList.remove("hidden");
+      };
+      r.readAsDataURL(f);
+    });
+    els.btnRemoveImage.addEventListener("click", () => { state.pendingImageData = ""; els.fileInput.value = ""; els.imagePreviewBar.classList.add("hidden"); });
 
+    EMOJIS.forEach((em) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "emoji-btn"; b.textContent = em;
+      b.addEventListener("click", () => { els.messageInput.value += em; els.messageInput.focus(); });
+      els.emojiPopover.appendChild(b);
+    });
+    els.btnEmoji.addEventListener("click", () => els.emojiPopover.classList.toggle("hidden"));
+
+    // Account & Admin Forms
     els.accountProfileForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
-        const res = await api("/api/me", {
-          method: "PUT",
-          body: {
-            displayName: els.accDisplayName.value.trim(),
-            bio: els.accBio.value.trim(),
-            avatarColor: state.selectedAccColor
-          }
-        });
-        state.me = res.user;
-        state.users.set(res.user.id, res.user);
-        renderMeHeader();
-        updateAccountPreview();
-        showToast("Profiliniz güncellendi.", "success");
-      } catch (err) {
-        showToast(err.message, "error");
-      }
+        const res = await api("/api/me", { method: "PUT", body: { displayName: els.accDisplayName.value.trim(), bio: els.accBio.value.trim(), avatarColor: state.selectedAccColor } });
+        state.me = res.user; renderMeHeader(); showToast("Profil güncellendi.", "success");
+      } catch (err) { showToast(err.message, "error"); }
     });
-
     els.accountPasswordForm.addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (els.pwdNew.value !== els.pwdConfirm.value) {
-        showToast("Yeni şifreler eşleşmiyor.", "error");
-        return;
-      }
+      if (els.pwdNew.value !== els.pwdConfirm.value) { showToast("Şifreler eşleşmiyor.", "error"); return; }
       try {
-        await api("/api/account/password", {
-          method: "PUT",
-          body: { currentPassword: els.pwdCurrent.value, newPassword: els.pwdNew.value }
-        });
-        els.pwdCurrent.value = "";
-        els.pwdNew.value = "";
-        els.pwdConfirm.value = "";
-        showToast("Şifreniz başarıyla güncellendi.", "success");
-      } catch (err) {
-        showToast(err.message, "error");
-      }
+        await api("/api/account/password", { method: "PUT", body: { currentPassword: els.pwdCurrent.value, newPassword: els.pwdNew.value } });
+        els.pwdCurrent.value = els.pwdNew.value = els.pwdConfirm.value = "";
+        showToast("Şifre güncellendi.", "success");
+      } catch (err) { showToast(err.message, "error"); }
     });
-
     els.btnRevokeOtherSessions.addEventListener("click", async () => {
-      try {
-        const res = await api("/api/account/sessions/revoke-others", { method: "POST" });
-        showToast(res.removedCount > 0 ? `${res.removedCount} diğer oturum kapatıldı.` : "Kapatılacak başka oturum yok.", "success");
-        loadAccountPanel();
-      } catch (err) {
-        showToast(err.message, "error");
-      }
+      await api("/api/account/sessions/revoke-others", { method: "POST" });
+      showToast("Diğer oturumlar kapatıldı.", "success"); loadAccountPanel();
+    });
+    els.accBtnSound.addEventListener("click", () => {
+      state.soundEnabled = !state.soundEnabled;
+      localStorage.setItem("sohbet_sound", state.soundEnabled ? "on" : "off");
+      els.accBtnSound.textContent = state.soundEnabled ? "Açık" : "Kapalı";
     });
 
-    // Admin Panel controls
     els.btnAdminRefresh.addEventListener("click", loadAdminPanel);
-    els.adminSearchInput.addEventListener("input", () => {
-      state.adminSearch = els.adminSearchInput.value;
-      renderAdminTable();
-    });
-    document.querySelectorAll("[data-admfilter]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.adminFilter = btn.getAttribute("data-admfilter");
-        document.querySelectorAll("[data-admfilter]").forEach((b) => b.classList.toggle("active", b === btn));
-        renderAdminTable();
-      });
-    });
-
-    // Admin Add User Modal
-    const closeAdminAdd = () => els.adminAddModal.classList.add("hidden");
     els.btnAdminAddUser.addEventListener("click", () => {
-      els.admNewDisplayName.value = "";
-      els.admNewUsername.value = "";
-      els.admNewPassword.value = "";
+      els.admNewDisplayName.value = els.admNewUsername.value = els.admNewPassword.value = "";
       renderColorSwatches(els.admNewColors, state.selectedAdmColor, (c) => { state.selectedAdmColor = c; });
       els.adminAddModal.classList.remove("hidden");
     });
-    els.btnCloseAdminAdd.addEventListener("click", closeAdminAdd);
-    els.btnCancelAdminAdd.addEventListener("click", closeAdminAdd);
-    els.adminAddModal.addEventListener("click", (e) => { if (e.target === els.adminAddModal) closeAdminAdd(); });
-
+    els.btnCloseAdminAdd.addEventListener("click", () => els.adminAddModal.classList.add("hidden"));
     els.adminAddForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
         await api("/api/admin/users", {
           method: "POST",
-          body: {
-            displayName: els.admNewDisplayName.value.trim(),
-            username: els.admNewUsername.value.trim(),
-            password: els.admNewPassword.value,
-            role: "user",
-            avatarColor: state.selectedAdmColor
-          }
+          body: { displayName: els.admNewDisplayName.value.trim(), username: els.admNewUsername.value.trim(), password: els.admNewPassword.value, role: "user", avatarColor: state.selectedAdmColor }
         });
-        closeAdminAdd();
-        showToast("Yeni kullanıcı oluşturuldu.", "success");
-        loadAdminPanel();
-      } catch (err) {
-        showToast(err.message, "error");
-      }
+        els.adminAddModal.classList.add("hidden");
+        showToast("Kullanıcı eklendi.", "success"); loadAdminPanel();
+      } catch (err) { showToast(err.message, "error"); }
     });
 
-    // In-chat search
-    els.btnMsgSearch.addEventListener("click", () => {
-      els.msgSearchWrap.classList.toggle("hidden");
-      if (!els.msgSearchWrap.classList.contains("hidden")) {
-        els.msgSearchInput.focus();
-      } else {
-        state.msgSearchQuery = "";
-        els.msgSearchInput.value = "";
-        renderMessages(false);
-      }
-    });
-    els.btnMsgSearchClose.addEventListener("click", () => {
-      els.msgSearchWrap.classList.add("hidden");
-      state.msgSearchQuery = "";
-      els.msgSearchInput.value = "";
-      renderMessages(false);
-    });
-    els.msgSearchInput.addEventListener("input", () => {
-      state.msgSearchQuery = els.msgSearchInput.value;
-      renderMessages(false);
-    });
-
-    // Composer
-    els.composerForm.addEventListener("submit", (e) => { e.preventDefault(); sendMessage(); });
-    els.messageInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
-    });
-    els.messageInput.addEventListener("input", () => {
-      autoResizeTextarea();
-      if (els.messageInput.value.trim().length > 0) {
-        sendTyping(true);
-        clearTimeout(state.typingTimeout);
-        state.typingTimeout = setTimeout(() => sendTyping(false), 2200);
-      } else {
-        sendTyping(false);
-      }
-    });
-    els.messageInput.addEventListener("paste", (e) => {
-      const items = e.clipboardData && e.clipboardData.items;
-      if (!items) return;
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].type && items[i].type.startsWith("image/")) {
-          const file = items[i].getAsFile();
-          if (file) { e.preventDefault(); handleImageFile(file); break; }
-        }
-      }
-    });
-
-    els.btnAttach.addEventListener("click", () => els.fileInput.click());
-    els.fileInput.addEventListener("change", () => {
-      if (els.fileInput.files && els.fileInput.files[0]) handleImageFile(els.fileInput.files[0]);
-    });
-    els.btnRemoveImage.addEventListener("click", clearPendingImage);
-
-    // Emoji picker
-    EMOJIS.forEach((em) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "emoji-btn";
-      b.textContent = em;
-      b.addEventListener("click", () => {
-        const start = els.messageInput.selectionStart || els.messageInput.value.length;
-        const end = els.messageInput.selectionEnd || els.messageInput.value.length;
-        const val = els.messageInput.value;
-        els.messageInput.value = val.slice(0, start) + em + val.slice(end);
-        els.messageInput.selectionStart = els.messageInput.selectionEnd = start + em.length;
-        els.messageInput.focus();
-        autoResizeTextarea();
-      });
-      els.emojiPopover.appendChild(b);
-    });
-
-    els.btnEmoji.addEventListener("click", (e) => {
-      e.stopPropagation();
-      els.emojiPopover.classList.toggle("hidden");
-    });
-    document.addEventListener("click", (e) => {
-      if (!els.emojiPopover.contains(e.target) && e.target !== els.btnEmoji) {
-        els.emojiPopover.classList.add("hidden");
-      }
-    });
-
-    // Lightbox
-    els.btnCloseLightbox.addEventListener("click", closeLightbox);
-    els.lightboxModal.addEventListener("click", (e) => { if (e.target === els.lightboxModal) closeLightbox(); });
-
-    // Call buttons
-    els.btnVoiceCall.addEventListener("click", () => {
-      const otherId = getOtherUserId(state.activeConvId);
-      if (otherId) startCall(otherId, "audio");
-    });
-    els.btnVideoCall.addEventListener("click", () => {
-      const otherId = getOtherUserId(state.activeConvId);
-      if (otherId) startCall(otherId, "video");
-    });
+    // Call Controls
+    els.btnVoiceCall.addEventListener("click", () => { const id = getOtherUserId(state.activeConvId); if (id) startCall(id, "audio"); });
+    els.btnVideoCall.addEventListener("click", () => { const id = getOtherUserId(state.activeConvId); if (id) startCall(id, "video"); });
     els.btnAcceptCall.addEventListener("click", acceptIncomingCall);
-    els.btnRejectCall.addEventListener("click", () => rejectIncomingCall("declined"));
+    els.btnRejectCall.addEventListener("click", () => {
+      if (call.status === "incoming") wsSend({ type: "call_reject", targetUserId: call.peerUserId, callId: call.callId, reason: "declined" });
+      cleanupCall();
+    });
     els.btnCallHangup.addEventListener("click", () => endCall(true));
     els.btnCallMiniHangup.addEventListener("click", () => endCall(true));
-    els.btnCallMute.addEventListener("click", toggleCallMute);
-    els.btnCallCam.addEventListener("click", toggleCallCamera);
-    els.btnCallScreen.addEventListener("click", toggleScreenShare);
-
-    const minimizeCall = () => {
-      call.minimized = true;
-      els.callOverlay.classList.add("hidden");
-      els.callMiniBar.classList.remove("hidden");
-    };
-    const expandCall = () => {
-      call.minimized = false;
-      els.callMiniBar.classList.add("hidden");
-      els.callOverlay.classList.remove("hidden");
-    };
-    els.btnCallMinimize.addEventListener("click", minimizeCall);
-    els.btnCallExpand.addEventListener("click", expandCall);
-    els.btnCallMiniExpand.addEventListener("click", expandCall);
-
-    window.addEventListener("beforeunload", () => {
-      if (call.status !== "idle" && call.peerUserId && call.callId) {
-        wsSend({ type: "call_end", targetUserId: call.peerUserId, callId: call.callId });
-      }
+    els.btnCallMute.addEventListener("click", () => {
+      if (!call.localStream) return;
+      call.micMuted = !call.micMuted;
+      call.localStream.getAudioTracks().forEach((t) => { t.enabled = !call.micMuted; });
+      updateCallUI();
     });
-
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && state.activeView === "chat" && state.activeConvId) {
-        const summary = state.conversations.get(state.activeConvId);
-        if (summary && summary.unreadCount > 0) {
-          summary.unreadCount = 0;
-          wsSend({ type: "mark_read", conversationId: state.activeConvId });
-          renderSidebar();
-          updateDocumentTitle();
+    els.btnCallCam.addEventListener("click", async () => {
+      const vt = call.localStream ? call.localStream.getVideoTracks() : [];
+      if (vt.length > 0) {
+        call.camOff = !call.camOff;
+        vt.forEach((t) => { t.enabled = !call.camOff; });
+        updateCallUI();
+        return;
+      }
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: call.facingMode } });
+        const track = s.getVideoTracks()[0];
+        if (!call.localStream) call.localStream = new MediaStream();
+        call.localStream.addTrack(track);
+        call.camOff = false;
+        if (call.pc) {
+          call.pc.addTrack(track, call.localStream);
+          const off = await call.pc.createOffer();
+          await call.pc.setLocalDescription(off);
+          wsSend({ type: "webrtc_offer", targetUserId: call.peerUserId, callId: call.callId, sdp: off });
         }
-      }
+        updateCallUI();
+      } catch (_) { showToast("Kamera açılamadı.", "error"); }
     });
+    els.btnCallFlip.addEventListener("click", flipCamera);
+    els.btnCallMinimize.addEventListener("click", () => { els.callOverlay.classList.add("hidden"); els.callMiniBar.classList.remove("hidden"); });
+    els.btnCallExpand.addEventListener("click", () => { els.callMiniBar.classList.add("hidden"); els.callOverlay.classList.remove("hidden"); });
+
+    els.btnCloseLightbox.addEventListener("click", () => els.lightboxModal.classList.add("hidden"));
+    els.lightboxModal.addEventListener("click", (e) => { if (e.target === els.lightboxModal) els.lightboxModal.classList.add("hidden"); });
+
+    // PWA Install Banner
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      state.deferredInstallPrompt = e;
+      els.installBanner.classList.remove("hidden");
+    });
+    els.btnPwaInstall.addEventListener("click", async () => {
+      if (!state.deferredInstallPrompt) return;
+      state.deferredInstallPrompt.prompt();
+      await state.deferredInstallPrompt.userChoice;
+      state.deferredInstallPrompt = null;
+      els.installBanner.classList.add("hidden");
+    });
+    els.btnPwaDismiss.addEventListener("click", () => els.installBanner.classList.add("hidden"));
   }
 
   // ================= BOOTSTRAP =================
   async function init() {
     applyTheme(state.theme);
-    applySoundUI();
     renderColorSwatches(els.regColors, state.selectedRegColor, (c) => { state.selectedRegColor = c; });
-
-    if (isMultiTab) {
-      els.multiTabBadge.classList.remove("hidden");
-      els.loginRemember.checked = false;
-    }
-
+    if (isMultiTab) { els.multiTabBadge.classList.remove("hidden"); els.loginRemember.checked = false; }
     bindEvents();
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
 
     const stored = loadStoredToken();
     if (stored) {

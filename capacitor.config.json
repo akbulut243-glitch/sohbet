@@ -1,0 +1,12 @@
+{
+  "appId": "com.sohbet.mobil",
+  "appName": "Sohbet",
+  "webDir": "public",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": true
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}
