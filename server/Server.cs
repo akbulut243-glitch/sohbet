@@ -125,6 +125,7 @@ namespace SohbetApp
         private static DatabaseModel Db = new DatabaseModel();
         private static string DbFilePath;
         private static string PublicDir;
+        private static string ConfiguredAdminUsername = (Environment.GetEnvironmentVariable("ADMIN_USERNAME") ?? "").Trim().ToLowerInvariant();
         private static readonly ConcurrentDictionary<string, ClientConnection> Connections = new ConcurrentDictionary<string, ClientConnection>();
         private static readonly Regex UsernameRegex = new Regex("^[a-z0-9._-]{3,20}$", RegexOptions.Compiled);
         private static readonly Regex ImageDataRegex = new Regex("^data:image/(png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=]+$", RegexOptions.Compiled);
@@ -217,23 +218,31 @@ namespace SohbetApp
                             if (Db.messages == null) Db.messages = new List<MessageRecord>();
                             if (Db.sessions == null) Db.sessions = new List<SessionRecord>();
 
-                            // Migrate older records cleanly
+                            // Migrate older records cleanly & enforce single owner
+                            bool dirty = false;
                             bool hasAdmin = Db.users.Any(u => u.role == "admin");
                             for (int i = 0; i < Db.users.Count; i++)
                             {
                                 var u = Db.users[i];
-                                if (string.IsNullOrEmpty(u.role))
+                                if (!string.IsNullOrEmpty(ConfiguredAdminUsername))
+                                {
+                                    var expectedRole = u.username == ConfiguredAdminUsername ? "admin" : "user";
+                                    if (u.role != expectedRole) { u.role = expectedRole; dirty = true; }
+                                }
+                                else if (string.IsNullOrEmpty(u.role))
                                 {
                                     u.role = (!hasAdmin && i == 0) ? "admin" : "user";
                                     if (u.role == "admin") hasAdmin = true;
+                                    dirty = true;
                                 }
-                                if (u.blockedUserIds == null) u.blockedUserIds = new List<string>();
+                                if (u.blockedUserIds == null) { u.blockedUserIds = new List<string>(); dirty = true; }
                             }
                             foreach (var s in Db.sessions)
                             {
-                                if (string.IsNullOrEmpty(s.id)) s.id = "s_" + Guid.NewGuid().ToString("N").Substring(0, 8);
-                                if (string.IsNullOrEmpty(s.userAgent)) s.userAgent = "Tarayıcı";
+                                if (string.IsNullOrEmpty(s.id)) { s.id = "s_" + Guid.NewGuid().ToString("N").Substring(0, 8); dirty = true; }
+                                if (string.IsNullOrEmpty(s.userAgent)) { s.userAgent = "Tarayıcı"; dirty = true; }
                             }
+                            if (dirty) SaveDatabaseLocked();
                         }
                     }
                     catch (Exception ex)
@@ -576,7 +585,9 @@ namespace SohbetApp
                         else
                         {
                             var now = NowMs();
-                            var isFirstUser = Db.users.Count == 0;
+                            var isOwner = !string.IsNullOrEmpty(ConfiguredAdminUsername)
+                                ? (rawUsername == ConfiguredAdminUsername)
+                                : (Db.users.Count == 0);
                             newUser = new UserRecord
                             {
                                 id = "u_" + Guid.NewGuid().ToString("N").Substring(0, 10),
@@ -586,7 +597,7 @@ namespace SohbetApp
                                 passwordSalt = salt,
                                 avatarColor = avatarColor,
                                 bio = "Merhaba! Sohbet uygulamasına katıldım.",
-                                role = isFirstUser ? "admin" : "user",
+                                role = isOwner ? "admin" : "user",
                                 banned = false,
                                 blockedUserIds = new List<string>(),
                                 createdAt = now,
@@ -690,9 +701,14 @@ namespace SohbetApp
                     return;
                 }
 
-                // Update profile
+                // Update profile (owner/admin only)
                 if (path == "/api/me" && method == "PUT")
                 {
+                    if (currentUser.role != "admin")
+                    {
+                        await SendJsonResponse(res, 403, new { error = "Kullanıcı paneline yalnızca sahip (yönetici) erişebilir." }).ConfigureAwait(false);
+                        return;
+                    }
                     var body = await ReadJsonBody(req).ConfigureAwait(false);
                     var displayName = GetString(body, "displayName").Trim();
                     var bio = GetString(body, "bio").Trim();
@@ -721,7 +737,16 @@ namespace SohbetApp
                     return;
                 }
 
-                // ================= ACCOUNT PANEL ENDPOINTS =================
+                // ================= ACCOUNT PANEL ENDPOINTS (OWNER ONLY) =================
+                if (path.StartsWith("/api/account/"))
+                {
+                    if (currentUser.role != "admin")
+                    {
+                        await SendJsonResponse(res, 403, new { error = "Kullanıcı paneline yalnızca sahip (yönetici) erişebilir." }).ConfigureAwait(false);
+                        return;
+                    }
+                }
+
                 if (path == "/api/account/overview" && method == "GET")
                 {
                     Dictionary<string, object> payload;
@@ -914,7 +939,7 @@ namespace SohbetApp
                         var rawUsername = GetString(body, "username").Trim().ToLowerInvariant();
                         var displayName = GetString(body, "displayName").Trim();
                         var password = GetString(body, "password");
-                        var role = GetString(body, "role").Trim().ToLowerInvariant();
+                        var role = "user"; // Tek sahip kurali: yeni kullanicilar yalnizca uye olabilir
                         var avatarColor = GetString(body, "avatarColor").Trim();
 
                         if (!UsernameRegex.IsMatch(rawUsername))
@@ -979,46 +1004,10 @@ namespace SohbetApp
                         return;
                     }
 
-                    // PUT /api/admin/users/{id}/role
+                    // PUT /api/admin/users/{id}/role (disabled under single-owner policy)
                     if (path.StartsWith("/api/admin/users/") && path.EndsWith("/role") && method == "PUT")
                     {
-                        var targetId = path.Substring("/api/admin/users/".Length, path.Length - "/api/admin/users/".Length - "/role".Length);
-                        var body = await ReadJsonBody(req).ConfigureAwait(false);
-                        var newRole = GetString(body, "role").Trim().ToLowerInvariant();
-                        if (newRole != "admin" && newRole != "user")
-                        {
-                            await SendJsonResponse(res, 400, new { error = "Geçersiz rol." }).ConfigureAwait(false);
-                            return;
-                        }
-
-                        UserRecord target = null;
-                        string errMsg = null;
-                        lock (DbLock)
-                        {
-                            target = Db.users.FirstOrDefault(u => u.id == targetId);
-                            if (target == null)
-                            {
-                                errMsg = "Kullanıcı bulunamadı.";
-                            }
-                            else if (target.id == currentUser.id && newRole != "admin")
-                            {
-                                errMsg = "Kendi yönetici yetkinizi kaldıramazsınız.";
-                            }
-                            else
-                            {
-                                target.role = newRole;
-                                SaveDatabaseLocked();
-                            }
-                        }
-                        if (errMsg != null)
-                        {
-                            await SendJsonResponse(res, 400, new { error = errMsg }).ConfigureAwait(false);
-                            return;
-                        }
-
-                        var pub = ToPublicUser(target, false);
-                        await BroadcastToAllAsync(new { type = "user_updated", user = pub }).ConfigureAwait(false);
-                        await SendJsonResponse(res, 200, new { user = pub }).ConfigureAwait(false);
+                        await SendJsonResponse(res, 403, new { error = "Panel erişimi yalnızca tek sahip (yönetici) hesabına özeldir." }).ConfigureAwait(false);
                         return;
                     }
 

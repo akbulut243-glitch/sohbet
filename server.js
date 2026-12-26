@@ -12,6 +12,7 @@ const PUBLIC_DIR = path.join(__dirname, "public");
 const DATA_DIR = path.join(__dirname, "data");
 const DB_FILE = path.join(DATA_DIR, "db.json");
 const DATABASE_URL = (process.env.DATABASE_URL || "").trim();
+const ADMIN_USERNAME = (process.env.ADMIN_USERNAME || "").trim().toLowerCase();
 
 const USERNAME_RE = /^[a-z0-9._-]{3,20}$/;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -128,7 +129,9 @@ function createJsonStore() {
 
         let hasAdmin = db.users.some((u) => u.role === "admin");
         db.users.forEach((u, idx) => {
-          if (!u.role) {
+          if (ADMIN_USERNAME) {
+            u.role = u.username === ADMIN_USERNAME ? "admin" : "user";
+          } else if (!u.role) {
             u.role = !hasAdmin && idx === 0 ? "admin" : "user";
             if (u.role === "admin") hasAdmin = true;
           }
@@ -890,7 +893,9 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 409, { error: "Bu kullanıcı adı zaten alınmış." });
       }
 
-      const isFirst = (await store.countUsers()) === 0;
+      const isOwner = ADMIN_USERNAME
+        ? username === ADMIN_USERNAME
+        : (await store.countUsers()) === 0;
       const { hash, salt } = await hashPassword(password);
       const now = Date.now();
       const user = {
@@ -901,7 +906,7 @@ const server = http.createServer(async (req, res) => {
         passwordSalt: salt,
         avatarColor,
         bio: "Merhaba! Sohbet uygulamasına katıldım.",
-        role: isFirst ? "admin" : "user",
+        role: isOwner ? "admin" : "user",
         banned: false,
         blockedUserIds: [],
         createdAt: now,
@@ -970,6 +975,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/api/me" && method === "PUT") {
+      if (currentUser.role !== "admin") {
+        return sendJson(res, 403, { error: "Kullanıcı paneline yalnızca sahip (yönetici) erişebilir." });
+      }
       const body = await readJsonBody(req);
       const displayName = String(body.displayName || "").trim();
       const bio = String(body.bio || "").trim().slice(0, 120);
@@ -987,7 +995,13 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { user: toPublicUser(updated, true) });
     }
 
-    // ================= ACCOUNT PANEL ENDPOINTS =================
+    // ================= ACCOUNT PANEL ENDPOINTS (OWNER ONLY) =================
+    if (pathname.startsWith("/api/account/")) {
+      if (currentUser.role !== "admin") {
+        return sendJson(res, 403, { error: "Kullanıcı paneline yalnızca sahip (yönetici) erişebilir." });
+      }
+    }
+
     if (pathname === "/api/account/overview" && method === "GET") {
       const [stats, sessions, allUsers] = await Promise.all([
         store.getUserStats(currentUser.id),
@@ -1097,7 +1111,7 @@ const server = http.createServer(async (req, res) => {
         const username = String(body.username || "").trim().toLowerCase();
         const displayName = String(body.displayName || "").trim();
         const password = String(body.password || "");
-        const role = String(body.role || "user").trim().toLowerCase() === "admin" ? "admin" : "user";
+        const role = "user"; // Tek sahip kurali: yeni kullanicilar yalnizca uye olabilir
         let avatarColor = String(body.avatarColor || "").trim();
 
         if (!USERNAME_RE.test(username)) {
@@ -1140,20 +1154,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname.startsWith("/api/admin/users/") && pathname.endsWith("/role") && method === "PUT") {
-        const targetId = decodeURIComponent(pathname.slice("/api/admin/users/".length, -"/role".length));
-        const body = await readJsonBody(req);
-        const newRole = String(body.role || "").trim().toLowerCase();
-        if (newRole !== "admin" && newRole !== "user") {
-          return sendJson(res, 400, { error: "Geçersiz rol." });
-        }
-        if (targetId === currentUser.id && newRole !== "admin") {
-          return sendJson(res, 400, { error: "Kendi yönetici yetkinizi kaldıramazsınız." });
-        }
-        const updated = await store.updateUser(targetId, { role: newRole });
-        if (!updated) return sendJson(res, 404, { error: "Kullanıcı bulunamadı." });
-        const pub = toPublicUser(updated, false);
-        broadcastAll({ type: "user_updated", user: pub });
-        return sendJson(res, 200, { user: pub });
+        return sendJson(res, 403, { error: "Panel erişimi yalnızca tek sahip (yönetici) hesabına özeldir." });
       }
 
       if (pathname.startsWith("/api/admin/users/") && pathname.endsWith("/ban") && method === "PUT") {

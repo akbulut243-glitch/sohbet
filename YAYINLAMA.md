@@ -60,8 +60,8 @@ Render'ın ücretsiz planında sunucu uzun süre kullanılmadığında uyku modu
 1. https://neon.tech (veya https://supabase.com) sitesinde ücretsiz bir hesap açıp yeni bir PostgreSQL projesi oluştur.
 2. Veritabanının **Connection String** (bağlantı adresi) değerini kopyala (`postgresql://...` ile başlar).
 3. Render panelinde uygulamanı aç -> sol menüden **Environment** -> **Add Environment Variable**:
-   - **Key:** `DATABASE_URL`
-   - **Value:** Kopyaladığın `postgresql://...` adresi
+   - **Key:** `DATABASE_URL` — **Value:** Kopyaladığın `postgresql://...` adresi
+   - **Key:** `ADMIN_USERNAME` — **Value:** Kendi kullanıcı adın (ör. `hakanakbulut`). Bu sayede internette başkası senden önce kayıt olsa bile **Kullanıcı Paneli** ve **Yönetim Paneli**ne **yalnızca senin hesabın** erişebilir!
 4. **Save Changes** tıkla.
 
 Sunucu yeniden başladığında `users`, `sessions` ve `messages` tablolarını **otomatik olarak** oluşturur ve artık tüm kullanıcılar ile mesajlar kalıcı olarak PostgreSQL veritabanında saklanır!

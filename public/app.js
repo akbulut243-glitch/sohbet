@@ -380,8 +380,9 @@
 
   // ================= VIEW SWITCHING (CHAT / ACCOUNT / ADMIN) =================
   function switchMainView(view) {
-    if (view === "admin" && (!state.me || state.me.role !== "admin")) {
-      showToast("Yönetim paneli yalnızca yöneticilere açıktır.", "error");
+    const isAdmin = !!(state.me && state.me.role === "admin");
+    if ((view === "admin" || view === "account") && !isAdmin) {
+      showToast("Bu panele yalnızca hesap sahibi (yönetici) erişebilir.", "error");
       return;
     }
     state.activeView = view;
@@ -703,7 +704,11 @@
     els.meHandle.textContent = "@" + state.me.username;
     const isAdmin = state.me.role === "admin";
     els.meRoleBadge.classList.toggle("hidden", !isAdmin);
+    els.navAccount.classList.toggle("hidden", !isAdmin);
     els.navAdmin.classList.toggle("hidden", !isAdmin);
+    els.btnEmptyAccount.classList.toggle("hidden", !isAdmin);
+    els.btnOpenProfile.title = isAdmin ? "Kullanıcı Panelini aç" : state.me.displayName;
+    els.btnOpenProfile.style.cursor = isAdmin ? "pointer" : "default";
   }
 
   function updateDocumentTitle() {
@@ -1142,8 +1147,11 @@
           ${u.role === "admin" ? `<span class="role-badge admin">Admin</span>` : ""}
         `;
         btn.addEventListener("click", () => {
-          if (isMe) switchMainView("account");
-          else openConversation(makeDmId(state.me.id, u.id));
+          if (isMe) {
+            if (state.me && state.me.role === "admin") switchMainView("account");
+          } else {
+            openConversation(makeDmId(state.me.id, u.id));
+          }
         });
         mList.appendChild(btn);
       });
@@ -1193,14 +1201,15 @@
         els.msgSearchInput.focus();
       });
 
-      const blockBtn = document.createElement("button");
-      blockBtn.type = "button";
-      blockBtn.className = blocked ? "btn-secondary" : "btn-danger-outline";
-      blockBtn.textContent = blocked ? "Engeli Kaldır" : "Kullanıcıyı Engelle";
-      blockBtn.addEventListener("click", () => toggleBlockUser(other.id, !blocked));
-
       actions.appendChild(searchBtn);
-      actions.appendChild(blockBtn);
+      if (state.me && state.me.role === "admin") {
+        const blockBtn = document.createElement("button");
+        blockBtn.type = "button";
+        blockBtn.className = blocked ? "btn-secondary" : "btn-danger-outline";
+        blockBtn.textContent = blocked ? "Engeli Kaldır" : "Kullanıcıyı Engelle";
+        blockBtn.addEventListener("click", () => toggleBlockUser(other.id, !blocked));
+        actions.appendChild(blockBtn);
+      }
       els.infoPanelBody.appendChild(actions);
     }
 
@@ -1425,25 +1434,6 @@
           actionsWrap.appendChild(dmBtn);
         }
 
-        const roleBtn = document.createElement("button");
-        roleBtn.type = "button";
-        roleBtn.className = "btn-secondary btn-sm";
-        roleBtn.textContent = u.role === "admin" ? "Üye Yap" : "Admin Yap";
-        roleBtn.addEventListener("click", async () => {
-          try {
-            const nextRole = u.role === "admin" ? "user" : "admin";
-            await api(`/api/admin/users/${encodeURIComponent(u.id)}/role`, {
-              method: "PUT",
-              body: { role: nextRole }
-            });
-            showToast(`${u.displayName} rolü güncellendi.`, "success");
-            loadAdminPanel();
-          } catch (err) {
-            showToast(err.message, "error");
-          }
-        });
-        actionsWrap.appendChild(roleBtn);
-
         const banBtn = document.createElement("button");
         banBtn.type = "button";
         banBtn.className = u.banned ? "btn-secondary btn-sm" : "btn-danger-outline btn-sm";
@@ -1646,7 +1636,9 @@
     els.navChat.addEventListener("click", () => switchMainView("chat"));
     els.navAccount.addEventListener("click", () => switchMainView("account"));
     els.navAdmin.addEventListener("click", () => switchMainView("admin"));
-    els.btnOpenProfile.addEventListener("click", () => switchMainView("account"));
+    els.btnOpenProfile.addEventListener("click", () => {
+      if (state.me && state.me.role === "admin") switchMainView("account");
+    });
     els.btnEmptyAccount.addEventListener("click", () => switchMainView("account"));
     els.btnAccountBackChat.addEventListener("click", () => switchMainView("chat"));
     els.btnAdminBackChat.addEventListener("click", () => switchMainView("chat"));
@@ -1788,7 +1780,6 @@
       els.admNewDisplayName.value = "";
       els.admNewUsername.value = "";
       els.admNewPassword.value = "";
-      els.admNewRole.value = "user";
       renderColorSwatches(els.admNewColors, state.selectedAdmColor, (c) => { state.selectedAdmColor = c; });
       els.adminAddModal.classList.remove("hidden");
     });
@@ -1805,7 +1796,7 @@
             displayName: els.admNewDisplayName.value.trim(),
             username: els.admNewUsername.value.trim(),
             password: els.admNewPassword.value,
-            role: els.admNewRole.value,
+            role: "user",
             avatarColor: state.selectedAdmColor
           }
         });

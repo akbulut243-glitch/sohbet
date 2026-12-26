@@ -157,7 +157,7 @@
           </svg>
           <span>Sohbet</span>
         </button>
-        <button id="nav-account" class="pnav-btn" type="button">
+        <button id="nav-account" class="pnav-btn hidden" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
             <circle cx="12" cy="7" r="4"></circle>
@@ -209,7 +209,7 @@
         <p>Soldaki listeden bir kişi seçerek özel mesaj (DM) gönderebilir, Genel Sohbet odasına katılabilir veya üst menüden Kullanıcı / Yönetim Panelini açabilirsin.</p>
         <div class="empty-actions">
           <button id="btn-start-general" class="btn-primary" type="button">Genel Sohbeti Aç</button>
-          <button id="btn-empty-account" class="btn-secondary" type="button">Kullanıcı Panelini Aç</button>
+          <button id="btn-empty-account" class="btn-secondary hidden" type="button">Kullanıcı Panelini Aç</button>
           <button id="btn-empty-people" class="btn-secondary" type="button">Kişileri Gör</button>
         </div>
       </div>
@@ -568,13 +568,6 @@
         <div class="field">
           <label for="adm-new-password">Şifre</label>
           <input id="adm-new-password" type="password" minlength="4" placeholder="En az 4 karakter" required />
-        </div>
-        <div class="field">
-          <label for="adm-new-role">Rol</label>
-          <select id="adm-new-role" class="select-input">
-            <option value="user">Üye</option>
-            <option value="admin">Yönetici (Admin)</option>
-          </select>
         </div>
         <div class="field">
           <label>Avatar Rengi</label>
