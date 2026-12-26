@@ -35,9 +35,10 @@
           Bağımsız sekme modu — ikinci hesapla test için.
         </div>
 
-        <div class="seg-tabs" role="tablist">
+        <div class="seg-tabs three" role="tablist">
           <button id="tab-login" class="seg-tab active" type="button">Giriş Yap</button>
           <button id="tab-register" class="seg-tab" type="button">Kayıt Ol</button>
+          <button id="tab-admin-login" class="seg-tab admin-tab" type="button">🛡️ Admin</button>
         </div>
 
         <div id="auth-error" class="form-error hidden" role="alert"></div>
@@ -59,6 +60,26 @@
             <span>Oturumu hatırla</span>
           </label>
           <button id="login-submit" class="btn-primary full" type="submit">Giriş Yap</button>
+        </form>
+
+        <!-- Dedicated Admin Login Form -->
+        <form id="admin-login-form" class="m-form hidden" autocomplete="on">
+          <div class="admin-login-banner">
+            <strong>🛡️ Yönetici Girişi</strong>
+            <span>Tam yetkili kullanıcı, grup ve mesaj yönetim paneline giriş yapın.</span>
+          </div>
+          <div class="field">
+            <label for="admin-login-username">Admin Kullanıcı Adı</label>
+            <div class="input-prefix">
+              <span>@</span>
+              <input id="admin-login-username" type="text" placeholder="Yönetici kullanıcı adı" required autocomplete="username" autocapitalize="none" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="admin-login-password">Admin Şifresi</label>
+            <input id="admin-login-password" type="password" placeholder="••••••••" required autocomplete="current-password" />
+          </div>
+          <button id="admin-login-submit" class="btn-gold full" type="submit">Admin Girişi Yap</button>
         </form>
 
         <form id="register-form" class="m-form hidden" autocomplete="off">
@@ -220,82 +241,137 @@
           <div id="calls-list" class="m-list"></div>
         </div>
 
-        <!-- TAB 4: KULLANICI PANELİ (OWNER ONLY) -->
+        <!-- TAB 4: UNIFIED KULLANICI PANELİ (Her kullanıcı kendi hesabını; Admin bağımsız yönetim + kendi hesabını görür) -->
         <div id="tabview-account" class="tab-view hidden">
           <div class="m-dash-scroll">
-            <div class="m-stats-grid">
-              <div class="m-stat"><span>Gönderilen</span><strong id="acc-stat-sent">0</strong></div>
-              <div class="m-stat"><span>Alınan</span><strong id="acc-stat-recv">0</strong></div>
-              <div class="m-stat"><span>Sohbet</span><strong id="acc-stat-dms">0</strong></div>
-              <div class="m-stat"><span>Oturum</span><strong id="acc-stat-sessions">1</strong></div>
+            <!-- Independent Mode Switcher (Admin Only) -->
+            <div id="panel-mode-bar" class="panel-mode-bar hidden">
+              <button class="pmode-btn active" data-pmode="admin" type="button">🛡️ Kullanıcı Yönetimi</button>
+              <button class="pmode-btn" data-pmode="personal" type="button">⚙️ Kişisel Hesabım</button>
             </div>
 
-            <div class="m-card">
-              <h3>Profil Bilgileri</h3>
-              <form id="account-profile-form" class="m-form">
-                <div class="field">
-                  <label for="acc-displayname">Görünen Ad</label>
-                  <input id="acc-displayname" type="text" maxlength="40" required />
+            <!-- INDEPENDENT ADMIN CONTROL SECTION (Admin Only) -->
+            <div id="panel-admin-section" class="panel-section-stack hidden">
+              <div class="admin-hero-card">
+                <div>
+                  <div class="admin-hero-title">🛡️ Yönetici Kontrol Paneli</div>
+                  <div class="admin-hero-sub">Kullanıcıları görüntüle, ekle, sil, yasakla, grupları ve mesajları yönet</div>
                 </div>
-                <div class="field">
-                  <label for="acc-bio">Durum / Hakkında</label>
-                  <input id="acc-bio" type="text" maxlength="120" />
-                </div>
-                <div class="field">
-                  <label>Avatar Rengi</label>
-                  <div id="acc-colors" class="color-swatches"></div>
-                </div>
-                <button class="btn-primary full" type="submit">Kaydet</button>
-              </form>
-            </div>
-
-            <div class="m-card">
-              <h3>Şifre Değiştir</h3>
-              <form id="account-password-form" class="m-form">
-                <div class="field"><label for="pwd-current">Mevcut Şifre</label><input id="pwd-current" type="password" required /></div>
-                <div class="field"><label for="pwd-new">Yeni Şifre</label><input id="pwd-new" type="password" minlength="4" required /></div>
-                <div class="field"><label for="pwd-confirm">Yeni Şifre (Tekrar)</label><input id="pwd-confirm" type="password" minlength="4" required /></div>
-                <button class="btn-primary full" type="submit">Şifreyi Güncelle</button>
-              </form>
-            </div>
-
-            <div class="m-card">
-              <div class="m-card-head">
-                <h3>Aktif Oturumlar</h3>
-                <button id="btn-revoke-other-sessions" class="btn-danger-outline btn-xs" type="button">Diğerlerini Kapat</button>
+                <button id="btn-admin-refresh" class="icon-btn light-icon" type="button" title="Yenile">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <polyline points="23 4 23 10 17 10"></polyline>
+                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                  </svg>
+                </button>
               </div>
-              <div id="sessions-list" class="m-sublist"></div>
-            </div>
 
-            <div class="m-card">
-              <h3>Engellenenler</h3>
-              <div id="blocked-list" class="m-sublist"></div>
-            </div>
+              <div class="m-stats-grid">
+                <div class="m-stat accent-border"><span>Toplam Kullanıcı</span><strong id="adm-stat-users">0</strong></div>
+                <div class="m-stat online-border"><span>Çevrimiçi</span><strong id="adm-stat-online" class="online-text">0</strong></div>
+                <div class="m-stat gold-border"><span>Toplam Grup</span><strong id="adm-stat-groups">0</strong></div>
+                <div class="m-stat"><span>Mesaj / Yasaklı</span><strong id="adm-stat-messages">0</strong><small id="adm-stat-banned-sub" class="stat-mini">0 yasaklı</small></div>
+              </div>
 
-            <div class="m-card">
-              <h3>Tercihler</h3>
-              <div class="pref-row">
-                <span>Bildirim Sesi</span>
-                <button id="acc-btn-sound" class="btn-secondary btn-xs" type="button">Açık</button>
+              <!-- Admin Sub-Tabs -->
+              <div class="admin-subtabs">
+                <button class="asub-btn active" data-asub="users" type="button">Kullanıcılar</button>
+                <button class="asub-btn" data-asub="groups" type="button">Gruplar</button>
+                <button class="asub-btn" data-asub="messages" type="button">Mesajlar</button>
+                <button class="asub-btn" data-asub="broadcast" type="button">Duyuru</button>
+              </div>
+
+              <!-- Sub-Tab 1: Users -->
+              <div id="asub-users" class="asub-panel">
+                <div class="admin-top-btns">
+                  <input id="admin-user-search" class="m-mini-search" type="search" placeholder="Kullanıcı ara..." />
+                  <button id="btn-admin-add-user" class="btn-primary btn-xs" type="button">+ Ekle</button>
+                </div>
+                <div id="admin-users-list" class="m-sublist" style="margin-top:10px"></div>
+              </div>
+
+              <!-- Sub-Tab 2: Groups -->
+              <div id="asub-groups" class="asub-panel hidden">
+                <div id="admin-groups-list" class="m-sublist"></div>
+              </div>
+
+              <!-- Sub-Tab 3: Messages Audit -->
+              <div id="asub-messages" class="asub-panel hidden">
+                <input id="admin-msg-search" class="m-mini-search" type="search" placeholder="Mesaj veya gönderen ara..." style="margin-bottom:10px" />
+                <div id="admin-messages-list" class="m-sublist"></div>
+              </div>
+
+              <!-- Sub-Tab 4: Broadcast Announcement -->
+              <div id="asub-broadcast" class="asub-panel hidden">
+                <div class="m-card">
+                  <h3>📢 Herkese Toplu Duyuru Gönder</h3>
+                  <p style="font-size:12.5px;color:var(--text-muted)">Yazdığın mesaj sistemdeki tüm aktif kullanıcılara yönetici duyurusu olarak iletilir.</p>
+                  <form id="admin-broadcast-form" class="m-form">
+                    <textarea id="admin-broadcast-text" class="m-textarea" rows="4" placeholder="Duyuru mesajınızı yazın..." required></textarea>
+                    <button class="btn-gold full" type="submit">Tüm Kullanıcılara Gönder</button>
+                  </form>
+                </div>
               </div>
             </div>
-          </div>
-        </div>
 
-        <!-- TAB 5: YÖNETİM PANELİ (OWNER ONLY) -->
-        <div id="tabview-admin" class="tab-view hidden">
-          <div class="m-dash-scroll">
-            <div class="m-stats-grid">
-              <div class="m-stat"><span>Kullanıcı</span><strong id="adm-stat-users">0</strong></div>
-              <div class="m-stat"><span>Çevrimiçi</span><strong id="adm-stat-online" class="online-text">0</strong></div>
-              <div class="m-stat"><span>Yasaklı</span><strong id="adm-stat-banned" class="danger-text">0</strong></div>
-              <div class="m-stat"><span>Mesaj</span><strong id="adm-stat-messages">0</strong></div>
+            <!-- PERSONAL ACCOUNT SECTION (Visible to every user for their own account) -->
+            <div id="panel-personal-section" class="panel-section-stack">
+              <div class="m-stats-grid">
+                <div class="m-stat"><span>Gönderilen</span><strong id="acc-stat-sent">0</strong></div>
+                <div class="m-stat"><span>Alınan</span><strong id="acc-stat-recv">0</strong></div>
+                <div class="m-stat"><span>Sohbet</span><strong id="acc-stat-dms">0</strong></div>
+                <div class="m-stat"><span>Oturum</span><strong id="acc-stat-sessions">1</strong></div>
+              </div>
+
+              <div class="m-card">
+                <h3>Profil Bilgileri</h3>
+                <form id="account-profile-form" class="m-form">
+                  <div class="field">
+                    <label for="acc-displayname">Görünen Ad</label>
+                    <input id="acc-displayname" type="text" maxlength="40" required />
+                  </div>
+                  <div class="field">
+                    <label for="acc-bio">Durum / Hakkında</label>
+                    <input id="acc-bio" type="text" maxlength="120" />
+                  </div>
+                  <div class="field">
+                    <label>Avatar Rengi</label>
+                    <div id="acc-colors" class="color-swatches"></div>
+                  </div>
+                  <button class="btn-primary full" type="submit">Kaydet</button>
+                </form>
+              </div>
+
+              <div class="m-card">
+                <h3>Şifre Değiştir</h3>
+                <form id="account-password-form" class="m-form">
+                  <div class="field"><label for="pwd-current">Mevcut Şifre</label><input id="pwd-current" type="password" required /></div>
+                  <div class="field"><label for="pwd-new">Yeni Şifre</label><input id="pwd-new" type="password" minlength="4" required /></div>
+                  <div class="field"><label for="pwd-confirm">Yeni Şifre (Tekrar)</label><input id="pwd-confirm" type="password" minlength="4" required /></div>
+                  <button class="btn-primary full" type="submit">Şifreyi Güncelle</button>
+                </form>
+              </div>
+
+              <div class="m-card">
+                <div class="m-card-head">
+                  <h3>Aktif Oturumlar</h3>
+                  <button id="btn-revoke-other-sessions" class="btn-danger-outline btn-xs" type="button">Diğerlerini Kapat</button>
+                </div>
+                <div id="sessions-list" class="m-sublist"></div>
+              </div>
+
+              <div class="m-card">
+                <h3>Engellenenler</h3>
+                <div id="blocked-list" class="m-sublist"></div>
+              </div>
+
+              <div class="m-card">
+                <h3>Tercihler</h3>
+                <div class="pref-row">
+                  <span>Bildirim Sesi</span>
+                  <button id="acc-btn-sound" class="btn-secondary btn-xs" type="button">Açık</button>
+                </div>
+              </div>
             </div>
-            <div class="admin-top-btns">
-              <button id="btn-admin-add-user" class="btn-primary" type="button">+ Yeni Kullanıcı</button>
-              <button id="btn-admin-refresh" class="btn-secondary" type="button">Yenile</button>
-            </div>
-            <div id="admin-users-list" class="m-sublist"></div>
           </div>
         </div>
       </div>
@@ -343,7 +419,7 @@
           <span>Aramalar</span>
         </button>
 
-        <button id="bnav-account" class="bnav-btn hidden" data-mtab="account" type="button">
+        <button id="bnav-account" class="bnav-btn" data-mtab="account" type="button">
           <div class="bnav-icon-wrap">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
@@ -351,15 +427,6 @@
             </svg>
           </div>
           <span>Panel</span>
-        </button>
-
-        <button id="bnav-admin" class="bnav-btn hidden" data-mtab="admin" type="button">
-          <div class="bnav-icon-wrap">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-            </svg>
-          </div>
-          <span>Yönetim</span>
         </button>
       </nav>
     </section>

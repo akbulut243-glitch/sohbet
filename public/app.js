@@ -55,11 +55,15 @@
     multiTabBadge: $("multi-tab-badge"),
     tabLogin: $("tab-login"),
     tabRegister: $("tab-register"),
+    tabAdminLogin: $("tab-admin-login"),
     authError: $("auth-error"),
     loginForm: $("login-form"),
     loginUsername: $("login-username"),
     loginPassword: $("login-password"),
     loginRemember: $("login-remember"),
+    adminLoginForm: $("admin-login-form"),
+    adminLoginUsername: $("admin-login-username"),
+    adminLoginPassword: $("admin-login-password"),
     registerForm: $("register-form"),
     regDisplayName: $("reg-displayname"),
     regUsername: $("reg-username"),
@@ -99,7 +103,9 @@
     fabAddContact: $("fab-add-contact"),
     badgeTotalUnread: $("badge-total-unread"),
     bnavAccount: $("bnav-account"),
-    bnavAdmin: $("bnav-admin"),
+    panelModeBar: $("panel-mode-bar"),
+    panelAdminSection: $("panel-admin-section"),
+    panelPersonalSection: $("panel-personal-section"),
 
     btnChatBack: $("btn-chat-back"),
     btnChatInfo: $("btn-chat-info"),
@@ -148,11 +154,18 @@
     // Admin Tab
     admStatUsers: $("adm-stat-users"),
     admStatOnline: $("adm-stat-online"),
-    admStatBanned: $("adm-stat-banned"),
+    admStatGroups: $("adm-stat-groups"),
+    admStatBannedSub: $("adm-stat-banned-sub"),
     admStatMessages: $("adm-stat-messages"),
     btnAdminAddUser: $("btn-admin-add-user"),
     btnAdminRefresh: $("btn-admin-refresh"),
+    adminUserSearch: $("admin-user-search"),
     adminUsersList: $("admin-users-list"),
+    adminGroupsList: $("admin-groups-list"),
+    adminMsgSearch: $("admin-msg-search"),
+    adminMessagesList: $("admin-messages-list"),
+    adminBroadcastForm: $("admin-broadcast-form"),
+    adminBroadcastText: $("admin-broadcast-text"),
 
     // Modals
     createGroupModal: $("create-group-modal"),
@@ -365,22 +378,35 @@
   }
 
   // ================= NAVIGATION =================
-  const TAB_TITLES = { chats: "Sohbet", contacts: "Kişilerim", calls: "Aramalar", account: "Kullanıcı Paneli", admin: "Yönetim Paneli" };
+  const TAB_TITLES = { chats: "Sohbet", contacts: "Kişilerim", calls: "Aramalar", account: "Kullanıcı Paneli" };
+
+  function setPanelMode(mode) {
+    const isAdmin = !!(state.me && state.me.role === "admin");
+    const effective = isAdmin && mode === "admin" ? "admin" : "personal";
+    state.panelMode = effective;
+    els.panelModeBar.classList.toggle("hidden", !isAdmin);
+    els.panelAdminSection.classList.toggle("hidden", effective !== "admin");
+    els.panelPersonalSection.classList.toggle("hidden", effective !== "personal");
+    document.querySelectorAll("[data-pmode]").forEach((b) => b.classList.toggle("active", b.getAttribute("data-pmode") === effective));
+    if (effective === "admin") loadAdminPanel();
+    else loadAccountPanel();
+  }
 
   function switchTab(tab) {
-    const isAdmin = !!(state.me && state.me.role === "admin");
-    if ((tab === "account" || tab === "admin") && !isAdmin) return;
+    if (tab === "admin") tab = "account";
     state.activeTab = tab;
     els.topbarTitle.textContent = TAB_TITLES[tab] || "Sohbet";
     document.querySelectorAll("[data-mtab]").forEach((btn) => btn.classList.toggle("active", btn.getAttribute("data-mtab") === tab));
-    ["chats", "contacts", "calls", "account", "admin"].forEach((t) => $("tabview-" + t).classList.toggle("hidden", t !== tab));
+    ["chats", "contacts", "calls", "account"].forEach((t) => $("tabview-" + t).classList.toggle("hidden", t !== tab));
     els.fabAddContact.classList.toggle("hidden", tab !== "chats" && tab !== "contacts");
     els.quickActionBar.classList.toggle("hidden", tab !== "chats" && tab !== "contacts");
     if (tab === "chats") renderChatsList();
     else if (tab === "contacts") renderContactsList();
     else if (tab === "calls") renderCallsList();
-    else if (tab === "account") loadAccountPanel();
-    else if (tab === "admin") loadAdminPanel();
+    else if (tab === "account") {
+      const isAdmin = !!(state.me && state.me.role === "admin");
+      setPanelMode(isAdmin ? (state.panelMode || "admin") : "personal");
+    }
   }
 
   function closeChatScreen() {
@@ -488,7 +514,7 @@
         renderChatsList(); renderContactsList(); renderChatHeader();
         break;
       case "user_registered":
-        if (state.activeTab === "admin") loadAdminPanel();
+        if (state.activeTab === "account" && state.panelMode === "admin") loadAdminPanel();
         break;
       case "user_updated":
         if (evt.user) {
@@ -505,7 +531,7 @@
           state.users.delete(evt.userId); state.onlineIds.delete(evt.userId);
           if (state.activeConvId && getOtherUserId(state.activeConvId) === evt.userId) closeChatScreen();
           renderChatsList(); renderContactsList();
-          if (state.activeTab === "admin") loadAdminPanel();
+          if (state.activeTab === "account" && state.panelMode === "admin") loadAdminPanel();
         }
         break;
       case "group_created":
@@ -630,8 +656,12 @@
     els.modalMyHandle.textContent = "@" + state.me.username;
     const isAdmin = state.me.role === "admin";
     els.meRoleBadge.classList.toggle("hidden", !isAdmin);
-    els.bnavAccount.classList.toggle("hidden", !isAdmin);
-    els.bnavAdmin.classList.toggle("hidden", !isAdmin);
+    els.bnavAccount.classList.remove("hidden");
+    els.panelModeBar.classList.toggle("hidden", !isAdmin);
+    if (!isAdmin) {
+      els.panelAdminSection.classList.add("hidden");
+      els.panelPersonalSection.classList.remove("hidden");
+    }
   }
 
   function updateUnreadBadge() {
@@ -1234,44 +1264,158 @@
     } catch (err) { showToast(err.message, "error"); }
   }
 
+  const adminCache = { users: [], groups: [], messages: [] };
+
   async function loadAdminPanel() {
     try {
       const data = await api("/api/admin/overview");
       const st = data.stats || {};
       els.admStatUsers.textContent = String(st.totalUsers || 0);
       els.admStatOnline.textContent = String(st.onlineUsers || 0);
-      els.admStatBanned.textContent = String(st.bannedUsers || 0);
+      els.admStatGroups.textContent = String(st.totalGroups || 0);
       els.admStatMessages.textContent = String(st.totalMessages || 0);
+      els.admStatBannedSub.textContent = `${st.bannedUsers || 0} yasaklı`;
 
-      els.adminUsersList.innerHTML = "";
-      (data.users || []).forEach((u) => {
-        const isMe = state.me && u.id === state.me.id;
-        const card = document.createElement("div"); card.className = "m-row-card";
-        card.innerHTML = `
-          <div class="m-row-left">
-            <div class="avatar sm" style="background:${escapeHtml(u.avatarColor || "#00a884")}">${escapeHtml(getInitials(u.displayName))}</div>
-            <div>
-              <div class="m-row-title">${escapeHtml(u.displayName)} ${isMe ? "(Sen)" : ""}</div>
-              <div class="m-row-sub">@${escapeHtml(u.username)} • ${u.banned ? "Yasaklı" : (u.online ? "Çevrimiçi" : "Çevrimdışı")} • ${u.messageCount || 0} mesaj</div>
-            </div>
-          </div>
-          <div class="m-row-actions"></div>
-        `;
-        const act = card.querySelector(".m-row-actions");
-        if (!isMe) {
-          const dm = document.createElement("button"); dm.className = "btn-secondary btn-xs"; dm.textContent = "Mesaj";
-          dm.addEventListener("click", () => { state.users.set(u.id, u); openConversation(makeDmId(state.me.id, u.id)); });
-          act.appendChild(dm);
-          const ban = document.createElement("button"); ban.className = u.banned ? "btn-secondary btn-xs" : "btn-danger-outline btn-xs"; ban.textContent = u.banned ? "Aç" : "Yasakla";
-          ban.addEventListener("click", async () => { await api(`/api/admin/users/${encodeURIComponent(u.id)}/ban`, { method: "PUT", body: { banned: !u.banned } }); loadAdminPanel(); });
-          act.appendChild(ban);
-          const del = document.createElement("button"); del.className = "btn-danger-outline btn-xs"; del.textContent = "Sil";
-          del.addEventListener("click", async () => { if (!confirm(`@${u.username} silinsin mi?`)) return; await api(`/api/admin/users/${encodeURIComponent(u.id)}`, { method: "DELETE" }); loadAdminPanel(); });
-          act.appendChild(del);
-        }
-        els.adminUsersList.appendChild(card);
-      });
+      adminCache.users = data.users || [];
+      adminCache.groups = data.groups || [];
+      adminCache.messages = data.recentMessages || [];
+
+      renderAdminUsers();
+      renderAdminGroups();
+      renderAdminMessages();
     } catch (err) { showToast(err.message, "error"); }
+  }
+
+  function renderAdminUsers() {
+    const q = (els.adminUserSearch.value || "").trim().toLowerCase();
+    const list = adminCache.users.filter((u) => !q || u.displayName.toLowerCase().includes(q) || u.username.toLowerCase().includes(q));
+    els.adminUsersList.innerHTML = "";
+    if (list.length === 0) {
+      els.adminUsersList.innerHTML = `<div class="list-empty">Kullanıcı bulunamadı.</div>`;
+      return;
+    }
+    list.forEach((u) => {
+      const isMe = state.me && u.id === state.me.id;
+      const card = document.createElement("div"); card.className = "m-row-card";
+      card.innerHTML = `
+        <div class="m-row-left">
+          <div class="avatar sm" style="background:${escapeHtml(u.avatarColor || "#00a884")}">
+            ${escapeHtml(getInitials(u.displayName))}
+            <span class="status-dot ${u.online ? "online" : ""}"></span>
+          </div>
+          <div>
+            <div class="m-row-title">${escapeHtml(u.displayName)} ${isMe ? "(Admin - Sen)" : ""}</div>
+            <div class="m-row-sub">@${escapeHtml(u.username)} • ${u.banned ? "Yasaklı" : (u.online ? "Çevrimiçi" : "Çevrimdışı")} • ${u.messageCount || 0} mesaj</div>
+          </div>
+        </div>
+        <div class="m-row-actions"></div>
+      `;
+      const act = card.querySelector(".m-row-actions");
+      if (!isMe) {
+        const dm = document.createElement("button"); dm.className = "btn-secondary btn-xs"; dm.textContent = "Mesaj";
+        dm.addEventListener("click", () => { state.users.set(u.id, u); openConversation(makeDmId(state.me.id, u.id)); });
+        act.appendChild(dm);
+
+        const pwd = document.createElement("button"); pwd.className = "btn-secondary btn-xs"; pwd.textContent = "Şifre";
+        pwd.addEventListener("click", async () => {
+          const np = prompt(`@${u.username} için yeni şifre girin (en az 4 karakter):`);
+          if (!np) return;
+          try {
+            await api(`/api/admin/users/${encodeURIComponent(u.id)}/password`, { method: "PUT", body: { newPassword: np } });
+            showToast(`@${u.username} şifresi güncellendi.`, "success");
+          } catch (err) { showToast(err.message, "error"); }
+        });
+        act.appendChild(pwd);
+
+        const kick = document.createElement("button"); kick.className = "btn-secondary btn-xs"; kick.textContent = "At";
+        kick.addEventListener("click", async () => {
+          try {
+            await api(`/api/admin/users/${encodeURIComponent(u.id)}/kick`, { method: "POST" });
+            showToast(`@${u.username} oturumu kapatıldı.`);
+            loadAdminPanel();
+          } catch (err) { showToast(err.message, "error"); }
+        });
+        act.appendChild(kick);
+
+        const ban = document.createElement("button"); ban.className = u.banned ? "btn-secondary btn-xs" : "btn-danger-outline btn-xs"; ban.textContent = u.banned ? "Aç" : "Yasakla";
+        ban.addEventListener("click", async () => { await api(`/api/admin/users/${encodeURIComponent(u.id)}/ban`, { method: "PUT", body: { banned: !u.banned } }); loadAdminPanel(); });
+        act.appendChild(ban);
+
+        const del = document.createElement("button"); del.className = "btn-danger-outline btn-xs"; del.textContent = "Sil";
+        del.addEventListener("click", async () => { if (!confirm(`@${u.username} kalıcı olarak silinsin mi?`)) return; await api(`/api/admin/users/${encodeURIComponent(u.id)}`, { method: "DELETE" }); loadAdminPanel(); });
+        act.appendChild(del);
+      }
+      els.adminUsersList.appendChild(card);
+    });
+  }
+
+  function renderAdminGroups() {
+    els.adminGroupsList.innerHTML = "";
+    if (adminCache.groups.length === 0) {
+      els.adminGroupsList.innerHTML = `<div class="list-empty">Henüz kurulmuş grup yok.</div>`;
+      return;
+    }
+    adminCache.groups.forEach((g) => {
+      const card = document.createElement("div"); card.className = "m-row-card";
+      card.innerHTML = `
+        <div class="m-row-left">
+          <div class="avatar sm" style="background:${escapeHtml(g.avatarColor || "#00a884")}">${escapeHtml(getInitials(g.name))}</div>
+          <div>
+            <div class="m-row-title">${escapeHtml(g.name)}</div>
+            <div class="m-row-sub">${(g.memberIds || []).length} üye • ${g.messageCount || 0} mesaj</div>
+          </div>
+        </div>
+        <div class="m-row-actions"></div>
+      `;
+      const act = card.querySelector(".m-row-actions");
+      const openBtn = document.createElement("button"); openBtn.className = "btn-secondary btn-xs"; openBtn.textContent = "Gruba Gir";
+      openBtn.addEventListener("click", async () => {
+        try {
+          const r = await api(`/api/admin/groups/${encodeURIComponent(g.id)}/join`, { method: "POST" });
+          if (Array.isArray(r.members)) r.members.forEach((u) => state.users.set(u.id, u));
+          state.groups.set(g.id, r.group);
+          openConversation("grp:" + g.id);
+        } catch (err) { showToast(err.message, "error"); }
+      });
+      act.appendChild(openBtn);
+
+      const delBtn = document.createElement("button"); delBtn.className = "btn-danger-outline btn-xs"; delBtn.textContent = "Sil";
+      delBtn.addEventListener("click", async () => {
+        if (!confirm(`"${g.name}" grubu silinsin mi?`)) return;
+        try { await api(`/api/groups/${encodeURIComponent(g.id)}`, { method: "DELETE" }); showToast("Grup silindi."); loadAdminPanel(); }
+        catch (err) { showToast(err.message, "error"); }
+      });
+      act.appendChild(delBtn);
+      els.adminGroupsList.appendChild(card);
+    });
+  }
+
+  function renderAdminMessages() {
+    const q = (els.adminMsgSearch.value || "").trim().toLowerCase();
+    const list = adminCache.messages.filter((m) => !q || (m.text || "").toLowerCase().includes(q) || (m.senderName || "").toLowerCase().includes(q) || (m.targetName || "").toLowerCase().includes(q));
+    els.adminMessagesList.innerHTML = "";
+    if (list.length === 0) {
+      els.adminMessagesList.innerHTML = `<div class="list-empty">Mesaj bulunamadı.</div>`;
+      return;
+    }
+    list.forEach((m) => {
+      const card = document.createElement("div"); card.className = "audit-msg-card";
+      card.innerHTML = `
+        <div class="audit-msg-head">
+          <span><strong>${escapeHtml(m.senderName)}</strong> → ${escapeHtml(m.targetName)}</span>
+          <span>${formatDateTime(m.createdAt)}</span>
+        </div>
+        <div class="audit-msg-body">${m.hasImage ? "📷 " : ""}${escapeHtml(m.text || "(Fotoğraf)")}</div>
+        <div style="display:flex;justify-content:flex-end">
+          <button class="btn-danger-outline btn-xs" type="button">Mesajı Sil</button>
+        </div>
+      `;
+      card.querySelector("button").addEventListener("click", async () => {
+        try { await api(`/api/messages/${encodeURIComponent(m.id)}`, { method: "DELETE" }); showToast("Mesaj silindi."); loadAdminPanel(); }
+        catch (err) { showToast(err.message, "error"); }
+      });
+      els.adminMessagesList.appendChild(card);
+    });
   }
 
   // ================= COMPOSER =================
@@ -1334,6 +1478,7 @@
     pendingIce: [],
     // Group mesh peer state: peerId -> { pc, audioTracks: Map, videoTracks: Map, audioEl, pendingIce }
     groupPeers: new Map(),
+    focusedPeerKey: null,
     micMuted: false,
     camOff: false,
     connectedAt: 0,
@@ -1763,7 +1908,12 @@
     }, 45000);
   }
 
-  // ---- STABLE GROUP MULTI-PARTY VIDEO GRID (NO DOM REBUILD FLICKER!) ----
+  // ---- STABLE GROUP MULTI-PARTY VIDEO GRID (LARGER TILES + TAP TO ENLARGE & RESTORE) ----
+  function toggleGroupSpotlight(peerKey) {
+    call.focusedPeerKey = (call.focusedPeerKey === peerKey) ? null : peerKey;
+    syncGroupCallGrid();
+  }
+
   function upsertGroupTile(peerKey, displayName, avatarColor, videoTrack, mirror, isMuted) {
     let tile = els.groupCallGrid.querySelector(`[data-peer-id="${peerKey}"]`);
     if (!tile) {
@@ -1772,9 +1922,14 @@
       tile.setAttribute("data-peer-id", peerKey);
       tile.innerHTML = `
         <video class="hidden" autoplay playsinline webkit-playsinline muted></video>
-        <div class="gc-tile-avatar"><div class="avatar"></div></div>
+        <div class="gc-tile-avatar"><div class="avatar lg"></div></div>
         <span class="gc-tile-label"></span>
+        <button class="gc-zoom-badge" type="button" title="Büyüt / Küçült">⤢</button>
       `;
+      tile.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleGroupSpotlight(peerKey);
+      });
       els.groupCallGrid.appendChild(tile);
     }
 
@@ -1782,6 +1937,11 @@
     const avWrap = tile.querySelector(".gc-tile-avatar");
     const av = avWrap.querySelector(".avatar");
     const lbl = tile.querySelector(".gc-tile-label");
+    const zoomBtn = tile.querySelector(".gc-zoom-badge");
+
+    const isFocused = call.focusedPeerKey === peerKey;
+    tile.classList.toggle("focused", isFocused);
+    if (zoomBtn) zoomBtn.textContent = isFocused ? "⤡ Küçült" : "⤢";
 
     av.style.background = avatarColor || "#00a884";
     av.textContent = getInitials(displayName);
@@ -1809,13 +1969,19 @@
     const activeKeys = new Set(["self"]);
     call.groupPeers.forEach((_, peerId) => activeKeys.add(peerId));
 
+    if (call.focusedPeerKey && !activeKeys.has(call.focusedPeerKey)) {
+      call.focusedPeerKey = null;
+    }
+
     // Remove stale tiles only
     Array.from(els.groupCallGrid.querySelectorAll(".gc-tile")).forEach((el) => {
       if (!activeKeys.has(el.getAttribute("data-peer-id"))) el.remove();
     });
 
     const total = activeKeys.size;
-    els.groupCallGrid.className = "group-call-grid" + (total === 1 ? " count-1" : (total === 2 ? " count-2" : ""));
+    const countClass = total === 1 ? " count-1" : (total === 2 ? " count-2" : (total === 3 ? " count-3" : (total === 4 ? " count-4" : "")));
+    const spotlightClass = call.focusedPeerKey ? " spotlight-mode" : "";
+    els.groupCallGrid.className = "group-call-grid" + countClass + spotlightClass;
 
     // Update self tile
     const selfVidTrack = (!call.camOff && call.localStream)
@@ -1893,6 +2059,7 @@
     try { p.pc.close(); } catch (_) { }
     try { p.audioEl.remove(); } catch (_) { }
     call.groupPeers.delete(peerId);
+    if (call.focusedPeerKey === peerId) call.focusedPeerKey = null;
     syncGroupCallGrid();
   }
 
@@ -1988,6 +2155,7 @@
     if (call.pc) { try { call.pc.close(); } catch (_) { } call.pc = null; }
     call.groupPeers.forEach((p) => { try { p.pc.close(); } catch (_) { } try { p.audioEl.remove(); } catch (_) { } });
     call.groupPeers.clear();
+    call.focusedPeerKey = null;
     if (call.localStream) { call.localStream.getTracks().forEach((t) => t.stop()); call.localStream = null; }
     call.remoteAudioTracks = new Map(); call.remoteVideoTracks = new Map(); call.pendingIce = [];
     call.status = "idle"; call.mode = "dm"; call.callId = null; call.peerUserId = null; call.groupId = null; call.connectedAt = 0;
@@ -2221,8 +2389,35 @@
   }
 
   function bindEvents() {
-    els.tabLogin.addEventListener("click", () => { showAuthError(""); els.tabLogin.classList.add("active"); els.tabRegister.classList.remove("active"); els.loginForm.classList.remove("hidden"); els.registerForm.classList.add("hidden"); });
-    els.tabRegister.addEventListener("click", () => { showAuthError(""); els.tabRegister.classList.add("active"); els.tabLogin.classList.remove("active"); els.registerForm.classList.remove("hidden"); els.loginForm.classList.add("hidden"); });
+    const switchAuth = (mode) => {
+      showAuthError("");
+      els.tabLogin.classList.toggle("active", mode === "login");
+      els.tabRegister.classList.toggle("active", mode === "register");
+      els.tabAdminLogin.classList.toggle("active", mode === "admin");
+      els.loginForm.classList.toggle("hidden", mode !== "login");
+      els.registerForm.classList.toggle("hidden", mode !== "register");
+      els.adminLoginForm.classList.toggle("hidden", mode !== "admin");
+    };
+    els.tabLogin.addEventListener("click", () => switchAuth("login"));
+    els.tabRegister.addEventListener("click", () => switchAuth("register"));
+    els.tabAdminLogin.addEventListener("click", () => switchAuth("admin"));
+
+    els.adminLoginForm.addEventListener("submit", async (e) => {
+      e.preventDefault(); showAuthError("");
+      try {
+        const res = await api("/api/auth/admin-login", {
+          method: "POST",
+          body: { username: els.adminLoginUsername.value.trim(), password: els.adminLoginPassword.value }
+        });
+        state.token = res.token; state.me = res.user;
+        saveStoredToken(res.token, true);
+        els.adminLoginPassword.value = "";
+        await enterApp();
+        state.panelMode = "admin";
+        switchTab("account");
+        showToast("Admin paneline hoş geldin!", "success");
+      } catch (err) { showAuthError(err.message); }
+    });
 
     els.serverUrlInput.value = state.serverUrl;
     els.btnSaveServerUrl.addEventListener("click", () => {
@@ -2257,6 +2452,7 @@
     });
 
     document.querySelectorAll("[data-mtab]").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.getAttribute("data-mtab"))));
+    document.querySelectorAll("[data-pmode]").forEach((btn) => btn.addEventListener("click", () => setPanelMode(btn.getAttribute("data-pmode"))));
 
     els.btnOpenCreateGroup.addEventListener("click", openCreateGroupModal);
     els.btnBarCreateGroup.addEventListener("click", openCreateGroupModal);
@@ -2377,6 +2573,25 @@
     els.accBtnSound.addEventListener("click", () => { state.soundEnabled = !state.soundEnabled; localStorage.setItem("sohbet_sound", state.soundEnabled ? "on" : "off"); els.accBtnSound.textContent = state.soundEnabled ? "Açık" : "Kapalı"; });
 
     els.btnAdminRefresh.addEventListener("click", loadAdminPanel);
+    els.adminUserSearch.addEventListener("input", renderAdminUsers);
+    els.adminMsgSearch.addEventListener("input", renderAdminMessages);
+    document.querySelectorAll("[data-asub]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sub = btn.getAttribute("data-asub");
+        document.querySelectorAll("[data-asub]").forEach((b) => b.classList.toggle("active", b === btn));
+        ["users", "groups", "messages", "broadcast"].forEach((name) => $("asub-" + name).classList.toggle("hidden", name !== sub));
+      });
+    });
+    els.adminBroadcastForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const txt = els.adminBroadcastText.value.trim();
+      if (!txt) return;
+      try {
+        const r = await api("/api/admin/broadcast", { method: "POST", body: { text: txt } });
+        els.adminBroadcastText.value = "";
+        showToast(`Duyuru ${r.sentCount || 0} kullanıcıya gönderildi!`, "success");
+      } catch (err) { showToast(err.message, "error"); }
+    });
     els.btnAdminAddUser.addEventListener("click", () => {
       els.admNewDisplayName.value = els.admNewUsername.value = els.admNewPassword.value = "";
       renderColorSwatches(els.admNewColors, state.selectedAdmColor, (c) => { state.selectedAdmColor = c; });
