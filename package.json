@@ -1,0 +1,16 @@
+{
+  "name": "sohbet-uygulamasi",
+  "version": "1.0.0",
+  "description": "Kayıt/giriş ve gerçek zamanlı özel mesajlaşma (DM) destekli modern web sohbet uygulaması",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "pg": "^8.13.1",
+    "ws": "^8.18.0"
+  }
+}
