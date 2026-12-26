@@ -1322,6 +1322,50 @@ wss.on("connection", async (ws, user) => {
         } else if (access.otherUserId) {
           broadcastUsers([access.otherUserId], evt);
         }
+        return;
+      }
+
+      // ================= WEBRTC CALL SIGNALING =================
+      if (
+        type === "call_invite" || type === "call_accept" || type === "call_reject" ||
+        type === "call_end" || type === "webrtc_offer" || type === "webrtc_answer" || type === "webrtc_ice"
+      ) {
+        const targetUserId = String(payload.targetUserId || "").trim();
+        const callId = String(payload.callId || "").trim();
+        if (!targetUserId || targetUserId === user.id) return;
+
+        const [freshMe, target] = await Promise.all([
+          store.findUserById(user.id),
+          store.findUserById(targetUserId)
+        ]);
+
+        if (!target || target.banned) {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "call_error", callId, message: "Kullanıcı bulunamadı." }));
+          }
+          return;
+        }
+        if (freshMe && (freshMe.blockedUserIds || []).includes(targetUserId)) {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "call_error", callId, message: "Bu kullanıcıyı engellediniz." }));
+          }
+          return;
+        }
+        if ((target.blockedUserIds || []).includes(user.id)) {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "call_error", callId, message: "Bu kullanıcıya arama yapılamıyor." }));
+          }
+          return;
+        }
+        if (type === "call_invite" && !isUserOnline(targetUserId)) {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "call_error", callId, message: "Kullanıcı şu an çevrimdışı." }));
+          }
+          return;
+        }
+
+        const relay = Object.assign({}, payload, { fromUserId: user.id });
+        broadcastUsers([targetUserId], relay);
       }
     } catch (err) {
       console.error("WS mesaj isleme hatasi:", err);

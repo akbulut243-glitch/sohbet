@@ -1596,6 +1596,59 @@ namespace SohbetApp
                 {
                     await BroadcastToUsersAsync(new[] { otherId }, evt).ConfigureAwait(false);
                 }
+                return;
+            }
+
+            // ================= WEBRTC CALL SIGNALING =================
+            if (type == "call_invite" || type == "call_accept" || type == "call_reject" ||
+                type == "call_end" || type == "webrtc_offer" || type == "webrtc_answer" || type == "webrtc_ice")
+            {
+                var targetUserId = GetString(payload, "targetUserId").Trim();
+                var callId = GetString(payload, "callId").Trim();
+                if (string.IsNullOrEmpty(targetUserId) || targetUserId == user.id) return;
+
+                string blockError = null;
+                bool targetExists = false;
+                lock (DbLock)
+                {
+                    var target = Db.users.FirstOrDefault(u => u.id == targetUserId && !u.banned);
+                    if (target != null)
+                    {
+                        targetExists = true;
+                        if (user.blockedUserIds != null && user.blockedUserIds.Contains(targetUserId))
+                        {
+                            blockError = "Bu kullanıcıyı engellediniz.";
+                        }
+                        else if (target.blockedUserIds != null && target.blockedUserIds.Contains(user.id))
+                        {
+                            blockError = "Bu kullanıcıya arama yapılamıyor.";
+                        }
+                    }
+                }
+
+                if (!targetExists)
+                {
+                    await conn.SendJsonAsync(CreateSerializer().Serialize(new { type = "call_error", callId = callId, message = "Kullanıcı bulunamadı." })).ConfigureAwait(false);
+                    return;
+                }
+                if (blockError != null)
+                {
+                    await conn.SendJsonAsync(CreateSerializer().Serialize(new { type = "call_error", callId = callId, message = blockError })).ConfigureAwait(false);
+                    return;
+                }
+                if (type == "call_invite" && !IsUserOnline(targetUserId))
+                {
+                    await conn.SendJsonAsync(CreateSerializer().Serialize(new { type = "call_error", callId = callId, message = "Kullanıcı şu an çevrimdışı." })).ConfigureAwait(false);
+                    return;
+                }
+
+                var relay = new Dictionary<string, object>();
+                foreach (var kv in payload)
+                {
+                    relay[kv.Key] = kv.Value;
+                }
+                relay["fromUserId"] = user.id;
+                await BroadcastToUsersAsync(new[] { targetUserId }, relay).ConfigureAwait(false);
             }
         }
 
